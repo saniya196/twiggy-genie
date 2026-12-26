@@ -1,0 +1,69 @@
+import fs from 'fs'; import crypto from 'crypto';
+const read=(f,d)=>fs.existsSync(f)?JSON.parse(fs.readFileSync(f)):d;
+const low=a=>(Array.isArray(a)?a:String(a||'').split(/[,;|]/)).map(s=>s.trim().toLowerCase()).filter(Boolean);
+export const db=read('db.json',{users:{},tokens:{},carts:{},orders:{},confirms:{}});
+export const save=()=>fs.writeFileSync('db.json',JSON.stringify(db));
+export class Err extends Error{constructor(m,s=400){super(m);this.status=s}}
+
+// Field names are guesses until checked against the real dataset
+const DIET={veg:'veg',vegetarian:'veg',jain:'jain',egg:'egg',eggetarian:'egg'};
+const R=read('data/restaurants.json',[{id:'r1',name:'Sample Kitchen',city:'Hyderabad',cuisines:['Indian'],rating:4.2,prep_time:20,lat:17.39,lng:78.48,is_open:true}]).map(r=>({...r,id:String(r.id??r.restaurant_id),cuisines:low(r.cuisines??r.cuisine),lat:+(r.lat??r.latitude??0),lng:+(r.lng??r.longitude??0),prep:+(r.prep_time??r.prep_time_mins??25)}));
+const D=read('data/dishes.json',[{id:'d1',restaurant_id:'r1',name:'Paneer Biryani',price:260,diet:'veg',allergens:['dairy']},{id:'d2',restaurant_id:'r1',name:'Peanut Chaat',price:90,diet:'veg',allergens:['peanuts']}]).map(d=>({id:String(d.id??d.dish_id),restaurantId:String(d.restaurant_id??d.restaurantId),name:d.name,price:+d.price,diet:DIET[String(d.diet??d.dietary_type??(d.is_veg?'veg':'nonveg')).toLowerCase()]||'nonveg',allergens:d.allergens===undefined?null:low(d.allergens),available:d.available??d.is_available??true}));
+const ALLOWED={jain:['jain'],veg:['veg','jain'],eggetarian:['veg','jain','egg'],nonveg:['veg','jain','egg','nonveg']};
+
+export function createUser(p={},creds){
+  const diet=p.diet||'nonveg'; if(!ALLOWED[diet])throw new Err('Unknown diet');
+  const id=crypto.randomUUID();
+  db.users[id]={id,...creds,profile:{diet,allergens:low(p.allergens),city:p.city||'Hyderabad',budget:+p.budget||500,address:p.address||''}};
+  return issue(id);
+}
+export function issue(id){const t=crypto.randomBytes(24).toString('hex');db.tokens[t]=id;save();return t}
+export const userFor=h=>db.users[db.tokens[(h||'').replace(/^Bearer /,'')]];
+
+const open=r=>{if(!r.opens)return r.is_open!==false;const n=new Date().toLocaleTimeString('en-GB',{timeZone:'Asia/Kolkata'}).slice(0,5);return r.opens<=r.closes?n>=r.opens&&n<r.closes:n>=r.opens||n<r.closes};
+const km=(a,b)=>{const q=Math.PI/180,x=(b.lng-a.lng)*q*Math.cos((a.lat+b.lat)*q/2),y=(b.lat-a.lat)*q;return 6371*Math.hypot(x,y)};
+const eta=(r,u)=>{const c=R.filter(x=>x.city===r.city),avg=k=>c.reduce((s,x)=>s+x[k],0)/c.length;const from=u.profile.lat?u.profile:{lat:avg('lat'),lng:avg('lng')};return Math.round(r.prep+km(from,r)/20*60)};
+const rest=id=>R.find(r=>r.id===String(id));
+function unsafe(u,d){const{diet,allergens}=u.profile;
+  if(!ALLOWED[diet].includes(d.diet))return `${d.name} is not allowed for a ${diet} diet`;
+  if(allergens.length&&(!d.allergens||d.allergens.some(a=>allergens.some(x=>a.replace(/s$/,'')===x.replace(/s$/,'')))))return `${d.name} may contain your allergens`;
+}
+
+export function search(u,f={}){const city=(f.city||u.profile.city).toLowerCase();
+  return{restaurants:R.filter(r=>r.city.toLowerCase()===city).map(r=>({id:r.id,name:r.name,cuisines:r.cuisines,rating:+r.rating,etaMinutes:eta(r,u),open:open(r)}))
+  .filter(r=>(!f.cuisine||r.cuisines.includes(f.cuisine.toLowerCase()))&&(!f.minRating||r.rating>=f.minRating)&&(!f.maxEta||r.etaMinutes<=f.maxEta)
+    &&D.some(d=>d.restaurantId===r.id&&d.available&&(!f.maxPrice||d.price<=f.maxPrice)&&(!f.vegOnly||['veg','jain'].includes(d.diet))))
+  .sort((a,b)=>b.open-a.open||b.rating-a.rating).slice(0,20)}}
+// Descriptions are never returned, so injected text cannot reach the model through them
+export function menu(u,{restaurantId}){if(!rest(restaurantId))throw new Err('Restaurant not found',404);
+  return{open:open(rest(restaurantId)),dishes:D.filter(d=>d.restaurantId===String(restaurantId)).map(d=>({...d,blockedReason:unsafe(u,d)||null}))}}
+export function addToCart(u,{dishId,quantity}){const d=D.find(x=>x.id===String(dishId));
+  if(!d)throw new Err('Dish not found',404);
+  const cart=db.carts[u.id]||={};
+  if(quantity===0){delete cart[d.id];save();return view(u)}
+  const why=unsafe(u,d);if(why)throw new Err(why);
+  if(!d.available)throw new Err('Dish unavailable');
+  if(!open(rest(d.restaurantId)))throw new Err('Restaurant is closed');
+  if(Object.keys(cart).some(id=>D.find(x=>x.id===id).restaurantId!==d.restaurantId))throw new Err('Cart has another restaurant. Remove those items first');
+  cart[d.id]=quantity;save();return view(u)}
+export function view(u){const items=Object.entries(db.carts[u.id]||{}).map(([id,quantity])=>{const d=D.find(x=>x.id===id);return{dishId:id,name:d.name,price:d.price,quantity}});
+  return{items,total:items.reduce((s,i)=>s+i.price*i.quantity,0)}}
+function check(u){const c=view(u);if(!c.items.length)throw new Err('Cart is empty');
+  for(const i of c.items){const d=D.find(x=>x.id===i.dishId),why=unsafe(u,d);if(why)throw new Err(why);if(!d.available||!open(rest(d.restaurantId)))throw new Err('Item unavailable or restaurant closed')}
+  return c}
+const snap=(u,c)=>JSON.stringify([c.items,u.profile.address]);
+export function preview(u){const c=check(u),id=crypto.randomUUID();
+  const extra=c.total>2000||c.total>u.profile.budget;
+  db.confirms[id]={user:u.id,snap:snap(u,c),expires:Date.now()+3e5};save();
+  return{...c,address:u.profile.address,confirmationId:id,requiresExtraConfirmation:extra,warning:extra?`Total ₹${c.total} is over your budget or ₹2000. Ask the user again.`:null}}
+export function place(u,{confirmationId,confirmedOverLimit}){const k=db.confirms[confirmationId];
+  if(!k||k.user!==u.id||k.expires<Date.now())throw new Err('Invalid or expired confirmationId');
+  const c=check(u);if(k.snap!==snap(u,c))throw new Err('Cart changed. Preview again');
+  if((c.total>2000||c.total>u.profile.budget)&&!confirmedOverLimit)throw new Err('Over limit: ask the user again, then set confirmedOverLimit');
+  const id=crypto.randomUUID();db.orders[id]={id,user:u.id,...c,createdAt:Date.now()};
+  delete db.confirms[confirmationId];delete db.carts[u.id];save();return track(u,{orderId:id})}
+const FLOW=['PLACED','ACCEPTED','PREPARING','OUT_FOR_DELIVERY','DELIVERED'];
+export function track(u,{orderId}){const o=db.orders[orderId];if(!o||o.user!==u.id)throw new Err('Order not found',404);
+  return{orderId,total:o.total,status:o.cancelled?'CANCELLED':FLOW[Math.min(4,Math.floor((Date.now()-o.createdAt)/6e4))]}}
+export function cancel(u,a){const s=track(u,a).status;if(!['PLACED','ACCEPTED'].includes(s))throw new Err(`Cannot cancel: ${s}`);
+  db.orders[a.orderId].cancelled=true;save();return track(u,a)}
