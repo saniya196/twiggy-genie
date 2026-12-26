@@ -4,7 +4,7 @@ export const normalizeAllergen=a=>String(a||'').trim().toLowerCase().replace(/[_
 const low=a=>(Array.isArray(a)?a:String(a||'').split(/[,;|]/)).map(normalizeAllergen).filter(Boolean);
 export const db=read('db.json',{users:{},tokens:{},carts:{},orders:{},confirms:{}});
 export const save=()=>fs.writeFileSync('db.json',JSON.stringify(db));
-export class Err extends Error{constructor(m,s=400){super(m);this.status=s}}
+export class Err extends Error{constructor(m,s=400,details){super(m);this.status=s;this.details=details}}
 
 const DIET={veg:'veg',vegetarian:'veg',jain:'jain',egg:'egg',eggetarian:'egg'};
 const D=read('data/dishes.json',[
@@ -84,7 +84,13 @@ export function view(u){const items=Object.entries(db.carts[u.id]||{}).map(([id,
 function check(u){const c=view(u);if(!c.items.length)throw new Err('Cart is empty');
   for(const i of c.items){const d=D.find(x=>x.id===i.dishId),why=unsafe(u,d);if(why)throw new Err(why);if(!d.available||!open(rest(d.restaurantId)))throw new Err('Item unavailable or restaurant closed')}
   return c}
-const snap=(u,c)=>JSON.stringify([c.items,u.profile.address]);
+const snap=(u,c)=>JSON.stringify([c.items,{
+  diet:u.profile.diet,
+  allergens:u.profile.allergens,
+  city:u.profile.city,
+  budget:u.profile.budget,
+  address:u.profile.address
+}]);
 export function preview(u){const c=check(u),id=crypto.randomUUID();
   const extra=c.total>2000||c.total>u.profile.budget;
   db.confirms[id]={user:u.id,snap:snap(u,c),expires:Date.now()+3e5};save();
@@ -92,7 +98,25 @@ export function preview(u){const c=check(u),id=crypto.randomUUID();
 export function place(u,{confirmationId,confirmedOverLimit}){const k=db.confirms[confirmationId];
   if(!k||k.user!==u.id||k.expires<Date.now())throw new Err('Invalid or expired confirmationId');
   const c=check(u);if(k.snap!==snap(u,c))throw new Err('Cart changed. Preview again');
-  if((c.total>2000||c.total>u.profile.budget)&&!confirmedOverLimit)throw new Err('Over limit: ask the user again, then set confirmedOverLimit');
+  if(c.total>2000||c.total>u.profile.budget){
+    if(k.stage!=='reconfirm'){
+      const nextId=crypto.randomUUID();
+      db.confirms[nextId]={...k,stage:'reconfirm'};
+      delete db.confirms[confirmationId];
+      save();
+      throw new Err('Over limit. Ask the user again before placing this order.',400,{
+        confirmationId:nextId,
+        total:c.total,
+        askUserAgain:true
+      });
+    }
+    if(!confirmedOverLimit)
+      throw new Err('Over limit. Ask the user again before placing this order.',400,{
+        confirmationId,
+        total:c.total,
+        askUserAgain:true
+      });
+  }
   const id=crypto.randomUUID();db.orders[id]={id,user:u.id,...c,createdAt:Date.now()};
   delete db.confirms[confirmationId];delete db.carts[u.id];save();return track(u,{orderId:id})}
 const FLOW=['PLACED','ACCEPTED','PREPARING','OUT_FOR_DELIVERY','DELIVERED'];

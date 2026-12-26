@@ -5,6 +5,14 @@ import {classifyOrderReply} from '../src/chat.js';
 import {app} from '../src/server.js';
 import * as c from '../src/core.js';
 
+function eventsFrom(text){
+  return text.split(/\r?\n\r?\n/).flatMap(block=>{
+    const line=block.split(/\r?\n/).find(item=>item.startsWith('data:'));
+    if(!line)return[];
+    try{return[JSON.parse(line.slice(5).trim())];}catch{return[];}
+  });
+}
+
 test('order replies recognize explicit approval and cancellation forms',()=>{
   for(const message of ['yes','yes,place it','yes, place it','confirm','I approve the order'])
     assert.equal(classifyOrderReply(message),'approve',message);
@@ -55,6 +63,8 @@ test('pending order state machine places approved orders without consulting a co
     assert.match(firstText,/Preview ready/);
     assert.equal(llmCalls,1);
     assert.equal(Object.keys(c.db.orders).length,0);
+    const initialPreview=eventsFrom(firstText).find(event=>event.type==='order_preview');
+    assert.ok(initialPreview?.confirmationId);
 
     const shownPreview=await postChat(overToken,'Show me the preview');
     const shownPreviewText=await shownPreview.text();
@@ -67,6 +77,16 @@ test('pending order state machine places approved orders without consulting a co
     assert.match(warning,/A second approval is required/);
     assert.equal(llmCalls,1);
     assert.equal(Object.keys(c.db.orders).length,0);
+    const approvalEvents=eventsFrom(warning);
+    const firstPlaceAttempt=approvalEvents.find(event=>event.type==='tool_result'&&event.name==='place_order');
+    const secondApprovalEvent=approvalEvents.find(event=>event.type==='approval_required');
+    assert.equal(firstPlaceAttempt.isError,true);
+    assert.equal(firstPlaceAttempt.result.askUserAgain,true);
+    assert.equal(firstPlaceAttempt.result.total,644);
+    assert.notEqual(firstPlaceAttempt.result.confirmationId,initialPreview.confirmationId);
+    assert.equal(c.db.confirms[initialPreview.confirmationId],undefined);
+    assert.equal(secondApprovalEvent.confirmationId,firstPlaceAttempt.result.confirmationId);
+    assert.equal(c.db.confirms[secondApprovalEvent.confirmationId].user,c.userFor(`Bearer ${overToken}`).id);
 
     const secondApproval=await postChat(overToken,'yes');
     const placedText=await secondApproval.text();
@@ -74,6 +94,9 @@ test('pending order state machine places approved orders without consulting a co
     assert.match(placedText,/Order placed\. Order ID:/);
     assert.match(placedText,/Status: PLACED/);
     assert.equal(llmCalls,1);
+    const secondApprovalToolCall=eventsFrom(placedText).find(event=>event.type==='tool_start'&&event.name==='place_order');
+    assert.equal(secondApprovalToolCall.arguments.confirmationId,secondApprovalEvent.confirmationId);
+    assert.equal(secondApprovalToolCall.arguments.confirmedOverLimit,true);
     const overOrder=Object.values(c.db.orders).find(order=>order.user===c.userFor(`Bearer ${overToken}`).id);
     assert.equal(overOrder.total,644);
 

@@ -140,9 +140,11 @@ require `Authorization: Bearer <TOKEN>`.
   are not included in search or menu results, so they are not supplied to the
   model as instructions.
 - The chat server handles approval replies before making another LLM request.
-  A regular preview needs one clear approval. An order over the user's budget
-  or INR 2,000 needs an initial approval followed by a second approval. Cancel
-  clears the pending preview.
+  A regular preview needs one clear approval. For an order over the user's
+  budget or INR 2,000, the first approval calls `place_order` with the preview
+  ID; Commerce invalidates it and returns a new ID, which the chat shows while
+  asking for a second approval. Only the second approval uses that new ID with
+  `confirmedOverLimit: true`. Cancel clears the pending preview.
 - `place_order` is blocked as a direct model tool call. The server only invokes
   it through the approval flow.
 
@@ -194,11 +196,11 @@ intents.
   and are lost when the server restarts. A restart can therefore leave a
   backend preview record until its five-minute expiry without restoring the
   chat's pending state.
-- The second-approval count is enforced in the chat server, not persisted as
-  an independent Commerce confirmation state. A caller using the authenticated
-  raw `POST /api/orders` route can supply `confirmedOverLimit`; that API checks
-  the flag but does not itself establish that a second conversational approval
-  occurred.
+- The chat server enforces the two user replies. Commerce additionally requires
+  two `place_order` calls for over-limit orders: the first invalidates the
+  preview ID and returns a reconfirmation ID; the second must use that ID with
+  `confirmedOverLimit: true`. This does not prove that a human sent two replies:
+  an authenticated direct REST or MCP client can make both calls itself.
 - MCP constrains `add_to_cart` quantity to an integer from 0 to 50. The REST
   cart routes pass the request body to core logic without applying that same
   quantity-range validation.

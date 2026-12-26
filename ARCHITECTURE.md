@@ -85,9 +85,11 @@ the cart and delivery-address snapshot.
 After a preview, `src/chat.js` stores the preview and handles the next user
 message before calling the LLM. A normal order is placed after one accepted
 approval. If the total exceeds the profile budget or INR 2,000, the first
-approval returns a fixed second-approval warning; a second accepted approval
-invokes `place_order` with `confirmedOverLimit`. Cancel clears the pending
-chat state. Cart changes are checked against the preview snapshot.
+approval calls `place_order` with the preview ID. Commerce invalidates that ID
+and returns a fresh reconfirmation ID, total, and request to ask the user again.
+The chat then requests a second approval; only then does it call `place_order`
+with the new ID and `confirmedOverLimit: true`. Cancel clears the pending chat
+state. Cart and profile changes are checked against the preview snapshot.
 
 Direct model calls to `place_order` are rejected. Approval checks belong in
 server code because model prompts are guidance, not an authorization
@@ -95,10 +97,11 @@ boundary: the model can generate unexpected output, while the server can
 validate the authenticated user's confirmation, current cart, and approval
 state before creating an order.
 
-The raw authenticated Commerce REST placement route has a narrower check:
-core validates the confirmation, cart snapshot, and `confirmedOverLimit`
-flag, but does not independently track the chat's second approval. See the
-README limitations before exposing that route to untrusted direct clients.
+The raw authenticated Commerce REST and MCP placement routes enforce the same
+two-call confirmation-ID rotation. This proves the caller used the new ID and
+flag, but cannot prove a human supplied two approvals; any authenticated client
+can make both calls. The chat state machine enforces the two replies in the
+web-chat flow.
 
 ## Persistence and operational limitations
 

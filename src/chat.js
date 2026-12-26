@@ -64,7 +64,8 @@ function writeEvent(response,type,data){
 
 function toolResult(result){
   if(result.structuredContent!==undefined)return result.structuredContent;
-  return result.content?.map(item=>item.text||'').join('\n')||'';
+  const text=result.content?.map(item=>item.text||'').join('\n')||'';
+  try{return JSON.parse(text);}catch{return text;}
 }
 
 function mergeFields(target,source,excluded=new Set()){
@@ -327,23 +328,40 @@ export function createChatHandler({mcpUrl,profileUrl}){
             conversations.set(user.id,state);
             return sendDirectReply(r,state,message,'Your cart changed after the preview, so that approval was not applied. Review the cart and preview it again.',{type:'order_state',data:{state:'cleared'}});
           }
-          if(pending.overLimit&&pending.approvalCount===0){
+          const firstOverLimitApproval=pending.overLimit&&pending.approvalCount===0;
+          const arguments_={
+            confirmationId:pending.confirmationId,
+            confirmedOverLimit:pending.overLimit&&!firstOverLimitApproval
+          };
+          const toolCallId=`approval-${crypto.randomUUID()}`;
+          writeEvent(r,'tool_start',{name:'place_order',arguments:arguments_,toolCallId,phase:'approval'});
+          let placed;
+          try{
+            placed=await client.callTool({name:'place_order',arguments:arguments_});
+          }catch(error){
+            placed={isError:true,content:[{type:'text',text:error.message}]};
+          }
+          const order=toolResult(placed);
+          writeEvent(r,'tool_result',{name:'place_order',result:order,isError:!!placed.isError,toolCallId,phase:'approval'});
+          if(firstOverLimitApproval&&placed.isError&&order&&typeof order==='object'&&
+            order.askUserAgain===true&&typeof order.confirmationId==='string'&&Number(order.total)===pending.total){
+            pending.confirmationId=order.confirmationId;
             pending.approvalCount=1;
+            pending.preview={...pending.preview,confirmationId:order.confirmationId,total:order.total};
             conversations.set(user.id,state);
-            return sendDirectReply(r,state,message,OVER_LIMIT_WARNING,{type:'approval_required',data:{stage:'second',message:OVER_LIMIT_WARNING}});
+            return sendDirectReply(r,state,message,OVER_LIMIT_WARNING,{type:'approval_required',data:{
+              stage:'second',
+              confirmationId:pending.confirmationId,
+              total:pending.total,
+              message:OVER_LIMIT_WARNING
+            }});
           }
           try{
-            const placed=await client.callTool({name:'place_order',arguments:{
-              confirmationId:pending.confirmationId,
-              confirmedOverLimit:pending.overLimit
-            }});
             state.pending=null;
             conversations.set(user.id,state);
             if(placed.isError){
-              const error=toolResult(placed);
-              return sendDirectReply(r,state,message,`Order failed: ${typeof error==='string'?error:JSON.stringify(error)}`,{type:'order_state',data:{state:'cleared'}});
+              return sendDirectReply(r,state,message,`Order failed: ${typeof order==='string'?order:JSON.stringify(order)}`,{type:'order_state',data:{state:'cleared'}});
             }
-            const order=toolResult(placed);
             writeEvent(r,'cart',{cart:{items:[],total:0}});
             return sendDirectReply(r,state,message,`Order placed. Order ID: ${order.orderId}. Status: ${order.status}.`,{type:'order_state',data:{state:'placed',orderId:order.orderId,status:order.status}});
           }catch(error){
