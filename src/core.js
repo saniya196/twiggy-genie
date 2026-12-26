@@ -1,6 +1,7 @@
 import fs from 'fs'; import crypto from 'crypto';
 const read=(f,d)=>fs.existsSync(f)?JSON.parse(fs.readFileSync(f)):d;
-const low=a=>(Array.isArray(a)?a:String(a||'').split(/[,;|]/)).map(s=>s.trim().toLowerCase()).filter(Boolean);
+export const normalizeAllergen=a=>String(a||'').trim().toLowerCase().replace(/[_-]+/g,' ').replace(/\s+/g,' ').replace(/\btree nuts?\b/g,'tree_nut').replace(/\bpeanuts?\b/g,'peanut');
+const low=a=>(Array.isArray(a)?a:String(a||'').split(/[,;|]/)).map(normalizeAllergen).filter(Boolean);
 export const db=read('db.json',{users:{},tokens:{},carts:{},orders:{},confirms:{}});
 export const save=()=>fs.writeFileSync('db.json',JSON.stringify(db));
 export class Err extends Error{constructor(m,s=400){super(m);this.status=s}}
@@ -11,7 +12,8 @@ const D=read('data/dishes.json',[
   {id:'d2',restaurant_id:'r1',name:'Peanut Chaat',price:90,veg_type:'veg',jain_friendly:false,allergens:['peanuts']}
 ]).map(d=>{
   const vegType=String(d.veg_type??d.diet??(d.is_veg?'veg':'nonveg')).toLowerCase();
-  const diet=d.jain_friendly===true? 'jain':(DIET[vegType]||'nonveg');
+  const baseDiet=DIET[vegType]||'nonveg';
+  const diet=d.jain_friendly===true&&baseDiet==='veg'? 'jain':baseDiet;
   return{id:String(d.id??d.dish_id),restaurantId:String(d.restaurant_id??d.restaurantId),name:d.name,price:+d.price,diet,allergens:d.allergens===undefined||d.allergens===null?[]:low(d.allergens),available:d.available??d.is_available??true,prep:+(d.prep_minutes??d.prep_time??25),spice:+(d.spice_level??0)};
 });
 const R=read('data/restaurants.json',[
@@ -33,13 +35,15 @@ export function createUser(p={},creds){
 export function issue(id){const t=crypto.randomBytes(24).toString('hex');db.tokens[t]=id;save();return t}
 export const userFor=h=>db.users[db.tokens[(h||'').replace(/^Bearer /,'')]];
 
-const open=r=>{if(r.is_open===false)return false;if(!r.opens)return true;const n=new Date().toLocaleTimeString('en-GB',{timeZone:'Asia/Kolkata'}).slice(0,5);return r.opens<=r.closes?n>=r.opens&&n<r.closes:n>=r.opens||n<r.closes};
+export const openAt=(r,time)=>{if(r.is_open===false)return false;if(!r.opens)return true;return r.opens<=r.closes?time>=r.opens&&time<r.closes:time>=r.opens||time<r.closes};
+export const openRestaurant=r=>{if(r.is_open===false)return false;if(!r.opens)return true;const n=new Date().toLocaleTimeString('en-GB',{timeZone:'Asia/Kolkata'}).slice(0,5);return openAt(r,n)};
+const open=r=>openRestaurant(r);
 const km=(a,b)=>{const q=Math.PI/180,x=(b.lng-a.lng)*q*Math.cos((a.lat+b.lat)*q/2),y=(b.lat-a.lat)*q;return 6371*Math.hypot(x,y)};
 const eta=(r,u)=>{const c=R.filter(x=>x.city===r.city),avg=k=>c.reduce((s,x)=>s+x[k],0)/c.length;const from=u.profile.lat?u.profile:{lat:avg('lat'),lng:avg('lng')};return Math.round(r.prep+km(from,r)/20*60)};
 const rest=id=>R.find(r=>r.id===String(id));
 function unsafe(u,d){const{diet,allergens}=u.profile;
   if(!ALLOWED[diet].includes(d.diet))return `${d.name} is not allowed for a ${diet} diet`;
-  if(allergens.length&&(!d.allergens||d.allergens.some(a=>allergens.some(x=>a.replace(/s$/,'')===x.replace(/s$/,'')))))return `${d.name} may contain your allergens`;
+  if(allergens.length&&d.allergens.some(a=>allergens.some(x=>normalizeAllergen(a)===normalizeAllergen(x))))return `${d.name} may contain your allergens`;
 }
 
 export function search(u,f={}){const city=(f.city||u.profile.city).toLowerCase();

@@ -1,4 +1,5 @@
 import express from 'express'; import crypto from 'crypto'; import {z} from 'zod';
+import {pathToFileURL} from 'url';
 import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js';
 import {StreamableHTTPServerTransport} from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import * as c from './core.js';
@@ -16,7 +17,24 @@ app.get('/api/profile',auth,run(q=>q.user.profile));
 app.put('/api/profile',auth,run(q=>{const{diet,allergens,city,budget,address}=q.body,p=q.user.profile;
   if(diet&&!['veg','jain','eggetarian','nonveg'].includes(diet))throw new c.Err('Unknown diet');
   if(allergens&&!Array.isArray(allergens))throw new c.Err('allergens must be a list');
-  Object.assign(p,JSON.parse(JSON.stringify({diet,allergens:allergens?.map(a=>a.toLowerCase()),city,budget,address})));c.save();return p}));
+  if(diet!==undefined)p.diet=diet;
+  if(allergens!==undefined)p.allergens=allergens.map(c.normalizeAllergen);
+  if(city!==undefined)p.city=city;
+  if(budget!==undefined)p.budget=+budget;
+  if(address!==undefined)p.address=address;
+  c.save();return p}));
+
+app.get('/api/restaurants',auth,run(q=>c.search(q.user,q.query)));
+app.get('/api/restaurants/:restaurantId/menu',auth,run(q=>c.menu(q.user,{restaurantId:q.params.restaurantId})));
+app.get('/api/menu/:restaurantId',auth,run(q=>c.menu(q.user,{restaurantId:q.params.restaurantId})));
+app.get('/api/cart',auth,run(q=>c.view(q.user)));
+app.post('/api/cart',auth,run(q=>c.addToCart(q.user,q.body)));
+app.put('/api/cart',auth,run(q=>c.addToCart(q.user,q.body)));
+app.post('/api/orders/preview',auth,run(q=>c.preview(q.user)));
+app.get('/api/orders',auth,run(q=>Object.values(c.db.orders).filter(o=>o.user===q.user.id).map(o=>({orderId:o.id,total:o.total,status:o.cancelled?'CANCELLED':undefined}))));
+app.post('/api/orders',auth,run(q=>c.place(q.user,q.body)));
+app.get('/api/orders/:orderId',auth,run(q=>c.track(q.user,{orderId:q.params.orderId})));
+app.post('/api/orders/:orderId/cancel',auth,run(q=>c.cancel(q.user,{orderId:q.params.orderId})));
 
 const s=z.string(),n=z.number(),o=n.optional();
 const items=z.array(z.object({dishId:s,name:s,price:n,quantity:n}));
@@ -31,9 +49,34 @@ const tools={
  track_order:['Track an order',{orderId:s},status,c.track],
  cancel_order:['Cancel an order',{orderId:s},status,c.cancel]};
 app.post('/mcp',auth,async(q,r)=>{const m=new McpServer({name:'twiggy',version:'1.0.0'});
-  for(const[name,[description,inputSchema,outputSchema,fn]]of Object.entries(tools))
-    m.registerTool(name,{description,inputSchema,outputSchema},async a=>{try{const d=fn(q.user,a);return{content:[{type:'text',text:JSON.stringify(d)}],structuredContent:d}}catch(e){return{isError:true,content:[{type:'text',text:e.message}]}}});
+  const base=process.env.COMMERCE_API_URL||q.app.locals.commerceApiUrl||`http://127.0.0.1:${process.env.PORT||3000}`;
+  const commerce=async(path,method='GET',body)=>{
+    const response=await fetch(base+path,{method,headers:{Authorization:q.headers.authorization,'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});
+    const data=await response.json();
+    if(!response.ok)throw new c.Err(data.error||'Commerce API error',response.status);
+    return data;
+  };
+  for(const[name,[description,inputSchema,outputSchema]]of Object.entries(tools))
+    m.registerTool(name,{description,inputSchema,outputSchema},async a=>{try{
+      let d;
+      if(name==='search_restaurants'){const params=new URLSearchParams(Object.entries(a).filter(([,v])=>v!==undefined).map(([k,v])=>[k,String(v)]));d=await commerce('/api/restaurants?'+params);}
+      else if(name==='get_menu')d=await commerce('/api/restaurants/'+encodeURIComponent(a.restaurantId)+'/menu');
+      else if(name==='add_to_cart')d=await commerce('/api/cart','POST',a);
+      else if(name==='view_cart')d=await commerce('/api/cart');
+      else if(name==='preview_order')d=await commerce('/api/orders/preview','POST');
+      else if(name==='place_order')d=await commerce('/api/orders','POST',a);
+      else if(name==='track_order')d=await commerce('/api/orders/'+encodeURIComponent(a.orderId));
+      else if(name==='cancel_order')d=await commerce('/api/orders/'+encodeURIComponent(a.orderId)+'/cancel','POST');
+      return{content:[{type:'text',text:JSON.stringify(d)}],structuredContent:d};
+    }catch(e){return{isError:true,content:[{type:'text',text:e.message}]}}});
   const t=new StreamableHTTPServerTransport({sessionIdGenerator:undefined});
   r.on('close',()=>{t.close();m.close()});await m.connect(t);await t.handleRequest(q,r,q.body)});
 app.all('/mcp',(q,r)=>r.status(405).end());
-app.listen(process.env.PORT||3000,()=>console.log('http://localhost:'+(process.env.PORT||3000)));
+export {app};
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
+  const port=process.env.PORT||3000;
+  app.listen(port,()=>{
+    app.locals.commerceApiUrl=process.env.COMMERCE_API_URL||`http://127.0.0.1:${port}`;
+    console.log('http://localhost:'+port);
+  });
+}
