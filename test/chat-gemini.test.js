@@ -2,7 +2,27 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {app} from '../src/server.js';
+import {compactResult} from '../src/chat.js';
 import * as c from '../src/core.js';
+
+test('LLM menu copies prioritize requested dishes and prices after safety filtering',()=>{
+  const dishes=[
+    {id:'D1',name:'Paneer Curry',price:100,available:true,blockedReason:null},
+    {id:'D2',name:'Paneer Tikka',price:200,available:true,blockedReason:null},
+    {id:'D3',name:'Paneer Masala',price:300,available:true,blockedReason:null},
+    {id:'D4',name:'Paneer Korma',price:360,available:true,blockedReason:null},
+    {id:'D5',name:'Paneer Bhurji',price:400,available:true,blockedReason:null},
+    {id:'D6',name:'Paneer Special',price:90,available:true,blockedReason:'allergen'},
+    {id:'D7',name:'Paneer Combo',price:80,available:false,blockedReason:null},
+    {id:'D8',name:'Masala Dosa',price:50,available:true,blockedReason:null},
+    {id:'D9',name:'Paneer Feast',price:550,available:true,blockedReason:null}
+  ];
+  const menu={open:true,dishes};
+  const compact=compactResult('get_menu',menu,'paneer','paneer under 500',600);
+  assert.equal(menu.dishes.length,9);
+  assert.deepEqual(compact.dishes.map(dish=>dish.id),['D1','D2','D3','D4']);
+  assert.ok(compact.dishes.every(dish=>dish.available&&dish.blockedReason===null&&dish.price<=500));
+});
 
 test('Gemini tool metadata is retained and every streamed call is answered',async()=>{
   const commerce=createServer(app);
@@ -10,25 +30,45 @@ test('Gemini tool metadata is retained and every streamed call is answered',asyn
   const commerceUrl=`http://127.0.0.1:${commerce.address().port}`;
   app.locals.commerceApiUrl=commerceUrl;
   const seen=[];
+  const requestBodies=[];
   const llm=createServer(async(req,res)=>{
     let raw='';
     for await(const chunk of req)raw+=chunk;
-    const messages=JSON.parse(raw).messages;
+    const requestBody=JSON.parse(raw);
+    requestBodies.push(requestBody);
+    const messages=requestBody.messages;
     const last=messages[messages.length-1];
+    const lastUser=messages.filter(item=>item.role==='user').pop();
     seen.push(messages);
 
     if(last.role==='user'&&last.content==='trigger error'){
       res.writeHead(400,{'Content-Type':'application/json'});
       return res.end(JSON.stringify({error:'invalid mock request',echo:'test-llm-key'}));
     }
+    if(last.role==='user'&&last.content==='usage unsupported'&&requestBody.stream_options){
+      res.writeHead(400,{'Content-Type':'application/json'});
+      return res.end(JSON.stringify({error:'stream_options include_usage is not supported'}));
+    }
 
     res.writeHead(200,{'Content-Type':'text/event-stream'});
-    if(last.role==='user'&&last.content==='signature call'){
+    if(lastUser?.content==='six tool rounds'){
+      const priorCalls=messages.flatMap(item=>item.role==='assistant'?item.tool_calls||[]:[])
+        .filter(call=>call.id.startsWith('round-limit-'));
+      if(priorCalls.length<6){
+        const call={index:0,id:`round-limit-${priorCalls.length+1}`,type:'function',function:{name:'view_cart',arguments:'{}'}};
+        res.write(`data: ${JSON.stringify({choices:[{delta:{tool_calls:[call]},finish_reason:'tool_calls'}]})}\n\n`);
+      }else{
+        res.write(`data: ${JSON.stringify({choices:[{delta:{content:'Completed after six tool rounds.'},finish_reason:'stop'}]})}\n\n`);
+      }
+    }else if(last.role==='user'&&last.content==='signature call'){
       const first={index:0,id:'signature-call',type:'function',vendor_metadata:{source:'gemini'},function:{name:'view_',arguments:'{' }};
       const next={index:0,extra_content:{google:{other:'kept'}},function:{name:'cart',arguments:'}'}};
       res.write(`data: ${JSON.stringify({choices:[{delta:{tool_calls:[first],extra_content:{google:{thought_signature:'signature-stays-exact'}}},finish_reason:null}]})}\n\n`);
       res.write(`data: ${JSON.stringify({choices:[{delta:{tool_calls:[next]},finish_reason:null}]})}\n\n`);
       res.write(`data: ${JSON.stringify({choices:[{delta:{},finish_reason:'tool_calls'}]})}\n\n`);
+    }else if(last.role==='user'&&last.content==='menu compact'){
+      const call={index:0,id:'menu-compact-call',type:'function',function:{name:'get_menu',arguments:'{"restaurantId":"R001"}'}};
+      res.write(`data: ${JSON.stringify({choices:[{delta:{tool_calls:[call]},finish_reason:'tool_calls'}]})}\n\n`);
     }else if(last.role==='user'&&last.content==='parallel calls'){
       const deltas=[
         {index:0,id:'parallel-a',type:'function',function:{name:'add_to_',arguments:'{"dishId":"D0001",'}},
@@ -45,6 +85,9 @@ test('Gemini tool metadata is retained and every streamed call is answered',asyn
     }else if(last.role==='user'&&last.content==='malformed call'){
       const call={index:0,id:'malformed-call',type:'function',function:{name:'view_cart',arguments:'{"broken":'}};
       res.write(`data: ${JSON.stringify({choices:[{delta:{tool_calls:[call]},finish_reason:'tool_calls'}]})}\n\n`);
+    }else if(last.role==='user'&&last.content==='usage stream'){
+      res.write(`data: ${JSON.stringify({choices:[{delta:{content:'Usage captured.'},finish_reason:'stop'}]})}\n\n`);
+      res.write(`data: ${JSON.stringify({choices:[],usage:{prompt_tokens:17,completion_tokens:3,total_tokens:20}})}\n\n`);
     }else{
       res.write(`data: ${JSON.stringify({choices:[{delta:{content:'Recovered.'},finish_reason:'stop'}]})}\n\n`);
     }
@@ -58,11 +101,12 @@ test('Gemini tool metadata is retained and every streamed call is answered',asyn
   try{
     for(const key of ['users','tokens','carts','orders','confirms'])c.db[key]={};
     const token=c.createUser({diet:'veg',allergens:[],city:'Bengaluru'});
-    const send=async message=>fetch(`${commerceUrl}/api/chat`,{
+    const sendAs=async(authToken,message)=>fetch(`${commerceUrl}/api/chat`,{
       method:'POST',
-      headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},
+      headers:{Authorization:`Bearer ${authToken}`,'Content-Type':'application/json'},
       body:JSON.stringify({message})
     });
+    const send=message=>sendAs(token,message);
 
     let response=await send('signature call');
     assert.equal(response.status,200);
@@ -79,6 +123,28 @@ test('Gemini tool metadata is retained and every streamed call is answered',asyn
     assert.equal(signatureCall.extra_content.google.other,'kept');
     assert.deepEqual(signatureCall.vendor_metadata,{source:'gemini'});
     assert.ok(signatureHistory.some(item=>item.role==='tool'&&item.tool_call_id===signatureCall.id));
+
+    const menuToken=c.createUser({diet:'veg',allergens:['peanut'],city:'Bengaluru',budget:500});
+    response=await sendAs(menuToken,'menu compact');
+    assert.equal(response.status,200);
+    const menuStream=await response.text();
+    const menuHistory=requestBodies.filter(body=>
+      body.messages.some(item=>item.role==='user'&&item.content==='menu compact')
+    ).pop().messages;
+    const menuCall=menuHistory.flatMap(item=>item.role==='assistant'?item.tool_calls||[]:[])
+      .find(call=>call.function.name==='get_menu'&&JSON.parse(call.function.arguments).restaurantId==='R001');
+    const llmMenu=JSON.parse(menuHistory.find(item=>item.role==='tool'&&item.tool_call_id===menuCall.id).content);
+    assert.equal(llmMenu.dishes.length,4);
+    assert.ok(llmMenu.dishes.every(dish=>dish.available&&dish.blockedReason===null&&dish.price<=500));
+    assert.deepEqual(llmMenu.dishes.map(dish=>dish.price),[228,286,286,286]);
+    const menuEvents=menuStream.split(/\r?\n\r?\n/).flatMap(block=>{
+      const line=block.split(/\r?\n/).find(item=>item.startsWith('data:'));
+      if(!line)return[];
+      try{return[JSON.parse(line.slice(5).trim())];}catch{return[];}
+    });
+    const fullTraceMenu=menuEvents.find(event=>event.type==='tool_result'&&event.name==='get_menu'&&event.toolCallId===menuCall.id);
+    assert.equal(fullTraceMenu.result.dishes.length,25);
+    assert.ok(fullTraceMenu.result.dishes.some(dish=>dish.blockedReason!==null));
 
     response=await send('malformed call');
     assert.equal(response.status,200);
@@ -129,6 +195,39 @@ test('Gemini tool metadata is retained and every streamed call is answered',asyn
     assert.equal(parallelCalls[1].extra_content.google.thought_signature,'parallel-b-signature');
     for(const call of parallelCalls)
       assert.equal(parallelHistory.filter(item=>item.role==='tool'&&item.tool_call_id===call.id).length,1);
+
+    response=await send('usage stream');
+    assert.equal(response.status,200);
+    const usageStream=await response.text();
+    assert.ok(requestBodies.some(body=>body.stream_options?.include_usage===true));
+    assert.match(usageStream,/"type":"usage","usage":\{"prompt_tokens":17,"completion_tokens":3,"total_tokens":20\}/);
+
+    response=await send('usage unsupported');
+    assert.equal(response.status,200);
+    assert.match(await response.text(),/Recovered\./);
+    const usageFallback=requestBodies.filter(body=>
+      body.messages.some(item=>item.role==='user'&&item.content==='usage unsupported')
+    );
+    assert.equal(usageFallback.length,2);
+    assert.equal(usageFallback[0].stream_options.include_usage,true);
+    assert.equal(usageFallback[1].stream_options,undefined);
+
+    const roundToken=c.createUser({diet:'veg',allergens:[],city:'Bengaluru'});
+    response=await fetch(`${commerceUrl}/api/chat`,{
+      method:'POST',
+      headers:{Authorization:`Bearer ${roundToken}`,'Content-Type':'application/json'},
+      body:JSON.stringify({message:'six tool rounds'})
+    });
+    assert.equal(response.status,200);
+    const roundStream=await response.text();
+    assert.match(roundStream,/Completed after six tool rounds/);
+    assert.match(roundStream,/"round":6/);
+    const finalRoundRequest=requestBodies.filter(body=>
+      body.messages.some(item=>item.role==='user'&&item.content==='six tool rounds')
+    ).pop();
+    const roundCalls=finalRoundRequest.messages.flatMap(item=>item.role==='assistant'?item.tool_calls||[]:[])
+      .filter(call=>call.id.startsWith('round-limit-'));
+    assert.equal(roundCalls.length,6);
 
     response=await send('I want Mysore Masala Dosa');
     const discoveryStream=await response.text();

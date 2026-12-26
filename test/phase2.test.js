@@ -145,7 +145,10 @@ test('real MCP client lists and executes the complete commerce flow',async()=>{
 
     result=await client.callTool({name:'get_menu',arguments:{restaurantId:'R001'}});
     assert.equal(result.isError,undefined);
-    assert.ok(result.structuredContent.dishes.length>0);
+    assert.equal(result.structuredContent.dishes.length,25);
+    assert.ok(result.structuredContent.dishes.some(item=>item.blockedReason!==null));
+    const restMenu=await api('/api/restaurants/R001/menu',{token});
+    assert.equal(restMenu.data.dishes.length,25);
 
     result=await client.callTool({name:'add_to_cart',arguments:{dishId:'D0003',quantity:1}});
     assert.equal(result.isError,undefined);

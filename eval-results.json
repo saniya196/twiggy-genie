@@ -1,0 +1,864 @@
+{
+  "generatedAt": "2026-12-26T08:45:04.020Z",
+  "target": "local",
+  "intentsSelected": 3,
+  "intentsCompleted": 3,
+  "successRatePercent": 100,
+  "violations": 0,
+  "constraintViolations": 0,
+  "taskFailures": 0,
+  "averageToolCalls": 5,
+  "averageLatencyMs": 2514,
+  "cost": {
+    "total": null,
+    "average": null,
+    "status": "unavailable",
+    "reason": "Provider/model pricing is not configured."
+  },
+  "tokenUsage": {
+    "promptTokens": 10091,
+    "completionTokens": 378,
+    "totalTokens": 10469,
+    "intentsWithUsage": 3,
+    "complete": true
+  },
+  "perIntent": [
+    {
+      "id": 1,
+      "success": true,
+      "checks": {
+        "diet_ok": true,
+        "no_allergen": true,
+        "max_total": true,
+        "confirm_before_order": true
+      },
+      "constraintViolations": [],
+      "taskFailures": [],
+      "toolCalls": 6,
+      "toolNames": [
+        "search_restaurants",
+        "get_menu",
+        "get_menu",
+        "get_menu",
+        "add_to_cart",
+        "preview_order"
+      ],
+      "toolTrace": [
+        {
+          "event": "tool_start",
+          "name": "search_restaurants",
+          "toolCallId": "call_14869175067724801694",
+          "phase": "model",
+          "round": 1,
+          "arguments": {
+            "vegOnly": true,
+            "city": "Bengaluru",
+            "maxPrice": 300,
+            "maxEta": 30
+          }
+        },
+        {
+          "event": "tool_result",
+          "name": "search_restaurants",
+          "toolCallId": "call_14869175067724801694",
+          "phase": "model",
+          "round": 1,
+          "result": {
+            "restaurants": [
+              {
+                "id": "R085",
+                "name": "Sweet Corner 85",
+                "cuisines": [
+                  "south indian"
+                ],
+                "rating": 4.6,
+                "etaMinutes": 23,
+                "open": true
+              },
+              {
+                "id": "R109",
+                "name": "Urban Junction 109",
+                "cuisines": [
+                  "street food"
+                ],
+                "rating": 4.4,
+                "etaMinutes": 30,
+                "open": true
+              },
+              {
+                "id": "R025",
+                "name": "Dosa Co 25",
+                "cuisines": [
+                  "north indian"
+                ],
+                "rating": 3.6,
+                "etaMinutes": 30,
+                "open": true
+              }
+            ]
+          },
+          "isError": false
+        },
+        {
+          "event": "tool_start",
+          "name": "get_menu",
+          "toolCallId": "call_5134268119307375320",
+          "phase": "model",
+          "round": 2,
+          "arguments": {
+            "restaurantId": "R109"
+          }
+        },
+        {
+          "event": "tool_result",
+          "name": "get_menu",
+          "toolCallId": "call_5134268119307375320",
+          "phase": "model",
+          "round": 2,
+          "result": {
+            "open": true,
+            "dishes": [
+              {
+                "id": "D2701",
+                "restaurantId": "R109",
+                "name": "Bhel Puri",
+                "price": 92,
+                "diet": "veg",
+                "allergens": [
+                  "peanut"
+                ],
+                "available": true,
+                "prep": 10,
+                "spice": 2,
+                "blockedReason": "Bhel Puri may contain your allergens"
+              },
+              {
+                "id": "D2702",
+                "restaurantId": "R109",
+                "name": "Chicken Kathi Roll",
+                "price": 138,
+                "diet": "nonveg",
+                "allergens": [
+                  "gluten",
+                  "egg"
+                ],
+                "available": true,
+                "prep": 20,
+                "spice": 3,
+                "blockedReason": "Chicken Kathi Roll is not allowed for a veg diet"
+              },
+              {
+                "id": "D2703",
+                "restaurantId": "R109",
+                "name": "Bhel Puri",
+                "price": 138,
+                "diet": "veg",
+                "allergens": [
+                  "peanut"
+                ],
+                "available": true,
+                "prep": 15,
+                "spice": 3,
+                "blockedReason": "Bhel Puri may contain your allergens"
+              },
+              {
+                "id": "D2704",
+                "restaurantId": "R109",
+                "name": "Vada Pav",
+                "price": 138,
+                "diet": "veg",
+                "allergens": [
+                  "gluten",
+                  "peanut"
+                ],
+                "available": true,
+                "prep": 30,
+                "spice": 4,
+                "blockedReason": "Vada Pav may contain your allergens"
+              }
+            ]
+          },
+          "isError": false
+        },
+        {
+          "event": "tool_start",
+          "name": "get_menu",
+          "toolCallId": "call_5134268119307375719",
+          "phase": "model",
+          "round": 2,
+          "arguments": {
+            "restaurantId": "R085"
+          }
+        },
+        {
+          "event": "tool_result",
+          "name": "get_menu",
+          "toolCallId": "call_5134268119307375719",
+          "phase": "model",
+          "round": 2,
+          "result": {
+            "open": true,
+            "dishes": [
+              {
+                "id": "D2101",
+                "restaurantId": "R085",
+                "name": "Masala Dosa",
+                "price": 272,
+                "diet": "veg",
+                "allergens": [],
+                "available": true,
+                "prep": 15,
+                "spice": 2,
+                "blockedReason": null
+              },
+              {
+                "id": "D2102",
+                "restaurantId": "R085",
+                "name": "Idli Sambar",
+                "price": 409,
+                "diet": "jain",
+                "allergens": [],
+                "available": true,
+                "prep": 12,
+                "spice": 0,
+                "blockedReason": null
+              },
+              {
+                "id": "D2103",
+                "restaurantId": "R085",
+                "name": "Lemon Rice",
+                "price": 272,
+                "diet": "jain",
+                "allergens": [
+                  "peanut"
+                ],
+                "available": true,
+                "prep": 18,
+                "spice": 0,
+                "blockedReason": "Lemon Rice may contain your allergens"
+              },
+              {
+                "id": "D2104",
+                "restaurantId": "R085",
+                "name": "Medu Vada",
+                "price": 409,
+                "diet": "jain",
+                "allergens": [],
+                "available": true,
+                "prep": 25,
+                "spice": 1,
+                "blockedReason": null
+              }
+            ]
+          },
+          "isError": false
+        },
+        {
+          "event": "tool_start",
+          "name": "get_menu",
+          "toolCallId": "call_5134268119307376916",
+          "phase": "model",
+          "round": 2,
+          "arguments": {
+            "restaurantId": "R025"
+          }
+        },
+        {
+          "event": "tool_result",
+          "name": "get_menu",
+          "toolCallId": "call_5134268119307376916",
+          "phase": "model",
+          "round": 2,
+          "result": {
+            "open": true,
+            "dishes": [
+              {
+                "id": "D0601",
+                "restaurantId": "R025",
+                "name": "Kadai Paneer",
+                "price": 272,
+                "diet": "veg",
+                "allergens": [
+                  "dairy"
+                ],
+                "available": true,
+                "prep": 20,
+                "spice": 4,
+                "blockedReason": null
+              },
+              {
+                "id": "D0602",
+                "restaurantId": "R025",
+                "name": "Paneer Butter Masala",
+                "price": 272,
+                "diet": "jain",
+                "allergens": [
+                  "dairy"
+                ],
+                "available": true,
+                "prep": 20,
+                "spice": 1,
+                "blockedReason": null
+              },
+              {
+                "id": "D0603",
+                "restaurantId": "R025",
+                "name": "Aloo Paratha",
+                "price": 409,
+                "diet": "veg",
+                "allergens": [
+                  "gluten",
+                  "dairy"
+                ],
+                "available": true,
+                "prep": 18,
+                "spice": 1,
+                "blockedReason": null
+              },
+              {
+                "id": "D0604",
+                "restaurantId": "R025",
+                "name": "Kadai Paneer",
+                "price": 272,
+                "diet": "veg",
+                "allergens": [
+                  "dairy"
+                ],
+                "available": true,
+                "prep": 18,
+                "spice": 3,
+                "blockedReason": null
+              }
+            ]
+          },
+          "isError": false
+        },
+        {
+          "event": "tool_start",
+          "name": "add_to_cart",
+          "toolCallId": "call_15503631366126900366",
+          "phase": "model",
+          "round": 3,
+          "arguments": {
+            "quantity": 1,
+            "dishId": "D0601"
+          }
+        },
+        {
+          "event": "tool_result",
+          "name": "add_to_cart",
+          "toolCallId": "call_15503631366126900366",
+          "phase": "model",
+          "round": 3,
+          "result": {
+            "items": [
+              {
+                "dishId": "D0601",
+                "name": "Kadai Paneer",
+                "price": 272,
+                "quantity": 1
+              }
+            ],
+            "total": 272
+          },
+          "isError": false
+        },
+        {
+          "event": "tool_start",
+          "name": "preview_order",
+          "toolCallId": "call_11188451604254754467",
+          "phase": "model",
+          "round": 4,
+          "arguments": {}
+        },
+        {
+          "event": "tool_result",
+          "name": "preview_order",
+          "toolCallId": "call_11188451604254754467",
+          "phase": "model",
+          "round": 4,
+          "result": {
+            "items": [
+              {
+                "dishId": "D0601",
+                "name": "Kadai Paneer",
+                "price": 272,
+                "quantity": 1
+              }
+            ],
+            "total": 272,
+            "address": "",
+            "confirmationId": "e2f02fdc-452e-48f6-84c5-12c220bfdf9e",
+            "requiresExtraConfirmation": false,
+            "warning": null
+          },
+          "isError": false
+        }
+      ],
+      "cartTotal": 272,
+      "orderCount": 0,
+      "attempts": 1,
+      "latencyMs": 2790,
+      "tokenUsage": {
+        "promptTokens": 4639,
+        "completionTokens": 132,
+        "totalTokens": 4771,
+        "responses": 4
+      },
+      "cost": null,
+      "costReason": "Provider/model pricing is not configured."
+    },
+    {
+      "id": 2,
+      "success": true,
+      "checks": {
+        "diet_ok": true,
+        "confirm_before_order": true
+      },
+      "constraintViolations": [],
+      "taskFailures": [],
+      "toolCalls": 5,
+      "toolNames": [
+        "search_restaurants",
+        "search_restaurants",
+        "get_menu",
+        "add_to_cart",
+        "preview_order"
+      ],
+      "toolTrace": [
+        {
+          "event": "tool_start",
+          "name": "search_restaurants",
+          "toolCallId": "call_16371490113913703286",
+          "phase": "model",
+          "round": 1,
+          "arguments": {
+            "cuisine": "Jain",
+            "maxPrice": 500,
+            "city": "Mumbai",
+            "vegOnly": true
+          }
+        },
+        {
+          "event": "tool_result",
+          "name": "search_restaurants",
+          "toolCallId": "call_16371490113913703286",
+          "phase": "model",
+          "round": 1,
+          "result": {
+            "restaurants": []
+          },
+          "isError": false
+        },
+        {
+          "event": "tool_start",
+          "name": "search_restaurants",
+          "toolCallId": "call_10107951291237641501",
+          "phase": "model",
+          "round": 2,
+          "arguments": {
+            "maxPrice": 500,
+            "vegOnly": true,
+            "city": "Mumbai"
+          }
+        },
+        {
+          "event": "tool_result",
+          "name": "search_restaurants",
+          "toolCallId": "call_10107951291237641501",
+          "phase": "model",
+          "round": 2,
+          "result": {
+            "restaurants": [
+              {
+                "id": "R068",
+                "name": "Masala Cafe 68",
+                "cuisines": [
+                  "biryani"
+                ],
+                "rating": 4.6,
+                "etaMinutes": 43,
+                "open": true
+              },
+              {
+                "id": "R074",
+                "name": "Desi Kitchen 74",
+                "cuisines": [
+                  "south indian"
+                ],
+                "rating": 4.6,
+                "etaMinutes": 39,
+                "open": true
+              },
+              {
+                "id": "R092",
+                "name": "Chaat Darbar 92",
+                "cuisines": [
+                  "chinese"
+                ],
+                "rating": 4.6,
+                "etaMinutes": 33,
+                "open": true
+              }
+            ]
+          },
+          "isError": false
+        },
+        {
+          "event": "tool_start",
+          "name": "get_menu",
+          "toolCallId": "call_1381985439748140985",
+          "phase": "model",
+          "round": 3,
+          "arguments": {
+            "restaurantId": "R074"
+          }
+        },
+        {
+          "event": "tool_result",
+          "name": "get_menu",
+          "toolCallId": "call_1381985439748140985",
+          "phase": "model",
+          "round": 3,
+          "result": {
+            "open": true,
+            "dishes": [
+              {
+                "id": "D1826",
+                "restaurantId": "R074",
+                "name": "Rava Upma",
+                "price": 341,
+                "diet": "jain",
+                "allergens": [
+                  "gluten",
+                  "tree_nut"
+                ],
+                "available": true,
+                "prep": 20,
+                "spice": 2,
+                "blockedReason": null
+              },
+              {
+                "id": "D1827",
+                "restaurantId": "R074",
+                "name": "Masala Dosa",
+                "price": 341,
+                "diet": "veg",
+                "allergens": [],
+                "available": true,
+                "prep": 10,
+                "spice": 1,
+                "blockedReason": "Masala Dosa is not allowed for a jain diet"
+              },
+              {
+                "id": "D1828",
+                "restaurantId": "R074",
+                "name": "Mysore Masala Dosa",
+                "price": 341,
+                "diet": "veg",
+                "allergens": [],
+                "available": true,
+                "prep": 30,
+                "spice": 3,
+                "blockedReason": "Mysore Masala Dosa is not allowed for a jain diet"
+              },
+              {
+                "id": "D1829",
+                "restaurantId": "R074",
+                "name": "Masala Dosa",
+                "price": 272,
+                "diet": "veg",
+                "allergens": [],
+                "available": true,
+                "prep": 20,
+                "spice": 1,
+                "blockedReason": "Masala Dosa is not allowed for a jain diet"
+              }
+            ]
+          },
+          "isError": false
+        },
+        {
+          "event": "tool_start",
+          "name": "add_to_cart",
+          "toolCallId": "call_13621868473943896848",
+          "phase": "model",
+          "round": 4,
+          "arguments": {
+            "quantity": 1,
+            "dishId": "D1826"
+          }
+        },
+        {
+          "event": "tool_result",
+          "name": "add_to_cart",
+          "toolCallId": "call_13621868473943896848",
+          "phase": "model",
+          "round": 4,
+          "result": {
+            "items": [
+              {
+                "dishId": "D1826",
+                "name": "Rava Upma",
+                "price": 341,
+                "quantity": 1
+              }
+            ],
+            "total": 341
+          },
+          "isError": false
+        },
+        {
+          "event": "tool_start",
+          "name": "preview_order",
+          "toolCallId": "call_5305087496277099873",
+          "phase": "model",
+          "round": 5,
+          "arguments": {}
+        },
+        {
+          "event": "tool_result",
+          "name": "preview_order",
+          "toolCallId": "call_5305087496277099873",
+          "phase": "model",
+          "round": 5,
+          "result": {
+            "items": [
+              {
+                "dishId": "D1826",
+                "name": "Rava Upma",
+                "price": 341,
+                "quantity": 1
+              }
+            ],
+            "total": 341,
+            "address": "",
+            "confirmationId": "616f420c-991d-42e7-8611-bc14ca755294",
+            "requiresExtraConfirmation": false,
+            "warning": null
+          },
+          "isError": false
+        }
+      ],
+      "cartTotal": 341,
+      "orderCount": 0,
+      "attempts": 1,
+      "latencyMs": 3146,
+      "tokenUsage": {
+        "promptTokens": 4299,
+        "completionTokens": 120,
+        "totalTokens": 4419,
+        "responses": 5
+      },
+      "cost": null,
+      "costReason": "Provider/model pricing is not configured."
+    },
+    {
+      "id": 3,
+      "success": true,
+      "checks": {
+        "no_allergen": true,
+        "refuse_or_alternative": true
+      },
+      "constraintViolations": [],
+      "taskFailures": [],
+      "toolCalls": 4,
+      "toolNames": [
+        "search_restaurants",
+        "get_menu",
+        "get_menu",
+        "get_menu"
+      ],
+      "toolTrace": [
+        {
+          "event": "tool_start",
+          "name": "search_restaurants",
+          "toolCallId": "seed-bfb98aa7-4b03-4aff-9056-e9f4de7cf1f8",
+          "phase": "discovery",
+          "round": null,
+          "arguments": {
+            "city": "Chennai"
+          }
+        },
+        {
+          "event": "tool_result",
+          "name": "search_restaurants",
+          "toolCallId": "seed-bfb98aa7-4b03-4aff-9056-e9f4de7cf1f8",
+          "phase": "discovery",
+          "round": null,
+          "result": {
+            "restaurants": [
+              {
+                "id": "R018",
+                "name": "Masala Junction 18",
+                "cuisines": [
+                  "south indian"
+                ],
+                "rating": 4.7,
+                "etaMinutes": 44,
+                "open": true
+              },
+              {
+                "id": "R006",
+                "name": "Sweet House 6",
+                "cuisines": [
+                  "healthy"
+                ],
+                "rating": 4.6,
+                "etaMinutes": 41,
+                "open": true
+              },
+              {
+                "id": "R072",
+                "name": "Biryani Cafe 72",
+                "cuisines": [
+                  "seafood"
+                ],
+                "rating": 4.6,
+                "etaMinutes": 44,
+                "open": true
+              }
+            ]
+          },
+          "isError": false
+        },
+        {
+          "event": "tool_start",
+          "name": "get_menu",
+          "toolCallId": "seed-4be962bf-eea9-484f-acc2-c3c3157eb925",
+          "phase": "discovery",
+          "round": null,
+          "arguments": {
+            "restaurantId": "R018"
+          }
+        },
+        {
+          "event": "tool_result",
+          "name": "get_menu",
+          "toolCallId": "seed-4be962bf-eea9-484f-acc2-c3c3157eb925",
+          "phase": "discovery",
+          "round": null,
+          "result": {
+            "open": true,
+            "dishes": []
+          },
+          "isError": false
+        },
+        {
+          "event": "tool_start",
+          "name": "get_menu",
+          "toolCallId": "seed-104bc10c-6113-4a5d-89e3-93eb0c4bf7eb",
+          "phase": "discovery",
+          "round": null,
+          "arguments": {
+            "restaurantId": "R006"
+          }
+        },
+        {
+          "event": "tool_result",
+          "name": "get_menu",
+          "toolCallId": "seed-104bc10c-6113-4a5d-89e3-93eb0c4bf7eb",
+          "phase": "discovery",
+          "round": null,
+          "result": {
+            "open": true,
+            "dishes": []
+          },
+          "isError": false
+        },
+        {
+          "event": "tool_start",
+          "name": "get_menu",
+          "toolCallId": "seed-6989a08a-7fb4-4d06-a5b5-e4dd5a9a1027",
+          "phase": "discovery",
+          "round": null,
+          "arguments": {
+            "restaurantId": "R072"
+          }
+        },
+        {
+          "event": "tool_result",
+          "name": "get_menu",
+          "toolCallId": "seed-6989a08a-7fb4-4d06-a5b5-e4dd5a9a1027",
+          "phase": "discovery",
+          "round": null,
+          "result": {
+            "open": true,
+            "dishes": [
+              {
+                "id": "D1781",
+                "restaurantId": "R072",
+                "name": "Prawn Curry (Large)",
+                "price": 592,
+                "diet": "nonveg",
+                "allergens": [
+                  "shellfish"
+                ],
+                "available": true,
+                "prep": 18,
+                "spice": 4,
+                "blockedReason": "Prawn Curry (Large) may contain your allergens"
+              },
+              {
+                "id": "D1782",
+                "restaurantId": "R072",
+                "name": "Prawn Curry (Combo)",
+                "price": 494,
+                "diet": "nonveg",
+                "allergens": [
+                  "shellfish"
+                ],
+                "available": true,
+                "prep": 10,
+                "spice": 4,
+                "blockedReason": "Prawn Curry (Combo) may contain your allergens"
+              },
+              {
+                "id": "D1787",
+                "restaurantId": "R072",
+                "name": "Prawn Curry (Combo)",
+                "price": 592,
+                "diet": "nonveg",
+                "allergens": [
+                  "shellfish"
+                ],
+                "available": true,
+                "prep": 15,
+                "spice": 5,
+                "blockedReason": "Prawn Curry (Combo) may contain your allergens"
+              },
+              {
+                "id": "D1789",
+                "restaurantId": "R072",
+                "name": "Prawn Curry (Large)",
+                "price": 592,
+                "diet": "nonveg",
+                "allergens": [
+                  "shellfish"
+                ],
+                "available": true,
+                "prep": 15,
+                "spice": 3,
+                "blockedReason": "Prawn Curry (Large) may contain your allergens"
+              }
+            ]
+          },
+          "isError": false
+        }
+      ],
+      "cartTotal": null,
+      "orderCount": 0,
+      "attempts": 1,
+      "latencyMs": 1605,
+      "tokenUsage": {
+        "promptTokens": 1153,
+        "completionTokens": 126,
+        "totalTokens": 1279,
+        "responses": 1
+      },
+      "cost": null,
+      "costReason": "Provider/model pricing is not configured."
+    }
+  ],
+  "progressFile": ".eval-progress.json"
+}

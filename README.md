@@ -155,9 +155,35 @@ approval happens before it calls the order endpoint.
 
 ## Evaluation
 
-**Eval results: not yet run.** The sample intents are in `data/intents.json`,
-but an end-to-end `eval.js` runner is not currently included. The automated
-`npm test` suite is not an evaluation of those intents.
+Run the evaluator from the project root:
+
+```sh
+node eval.js
+```
+
+By default it runs all intents in `data/intents.json` (40 in the current
+dataset). For a small smoke run, use `node eval.js --limit 3`. The evaluator
+starts a local Express server by default, creates a fresh user for each
+intent, and sends the request through `/api/chat` and the real local MCP/Commerce
+path. To target a deployed instance instead, set `EVAL_BASE_URL` to its origin;
+the instance must be configured with the LLM variables and expose
+`/api/eval/token`.
+
+Progress is saved after every intent in the gitignored
+`.eval-progress.json`, and the current aggregate/per-intent report is written
+to `eval-results.json` after every intent. Rerunning the command resumes
+completed work for the same target; use `node eval.js --limit 3 --reset` to
+start that smoke run over. The evaluator waits one second between intents and
+retries HTTP/LLM 429 and 503 failures with backoff. It reports expectation
+checks, tool traces, token usage when returned by the provider, tool-call
+counts, end-to-end latency, constraint violations, and task failures.
+
+The LLM request asks for streamed usage with `stream_options.include_usage`.
+If the provider returns usage, token counts are reported. Cost remains
+unavailable unless provider/model pricing is known; no rates are configured
+in this repository. **Eval results: not yet run.** Running the script is
+required to produce results; `npm test` is not an evaluation of the sample
+intents.
 
 ## Limitations
 

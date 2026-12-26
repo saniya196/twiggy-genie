@@ -4,10 +4,10 @@ import crypto from 'node:crypto';
 import {findFoodRequest} from './core.js';
 
 const conversations=new Map();
-const MAX_TOOL_ROUNDS=5;
+const MAX_TOOL_ROUNDS=8;
 const MAX_TOOL_CALLS_PER_ROUND=5;
 const MAX_DISCOVERY_RESTAURANTS=3;
-const MAX_MENU_DISHES=6;
+const MAX_MENU_DISHES=4;
 const OVER_LIMIT_WARNING='This order is over your budget or ₹2,000. A second approval is required. Reply "yes" to place it, or "cancel".';
 const PENDING_REPLY='This order preview is still pending. Reply "yes" to approve it, or "cancel".';
 const SECOND_APPROVAL_REPLY='This over-limit order is awaiting its second approval. Reply "yes" to place it, or "cancel".';
@@ -78,35 +78,46 @@ function mergeFields(target,source,excluded=new Set()){
   return target;
 }
 
-function compactResult(name,value,dishQuery){
+function requestedPriceLimit(requestText,profileBudget){
+  const match=String(requestText||'').match(/\b(?:under|below|less than|at most|no more than|up to)\s*(?:₹|rs\.?\s*)?(\d{2,5})\b/i);
+  if(match)return Number(match[1]);
+  const budget=Number(profileBudget);
+  return budget>0?budget:Infinity;
+}
+
+export function compactResult(name,value,dishQuery,requestText,profileBudget){
   if(name==='search_restaurants'&&Array.isArray(value?.restaurants))
     return{restaurants:value.restaurants.slice(0,MAX_DISCOVERY_RESTAURANTS)};
   if(name==='get_menu'&&Array.isArray(value?.dishes)){
-    let dishes=value.dishes;
-    if(dishQuery){
-      const words=dishQuery.toLowerCase().split(/\s+/).filter(Boolean);
-      dishes=dishes.filter(d=>{
-        const name=String(d.name).toLowerCase().replace(/[^a-z0-9]+/g,' ').split(/\s+/);
-        return words.every(word=>name.includes(word));
-      });
-    }
-    return{open:value.open,dishes:dishes.slice(0,MAX_MENU_DISHES)};
+    const words=String(dishQuery||'').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+    const maxPrice=requestedPriceLimit(requestText,profileBudget);
+    const dishes=value.dishes
+      .filter(dish=>dish.available&&!dish.blockedReason&&Number(dish.price)<=maxPrice)
+      .map(dish=>{
+        const name=String(dish.name).toLowerCase().replace(/[^a-z0-9]+/g,' ').split(/\s+/);
+        return{dish,relevance:words.filter(word=>name.includes(word)).length};
+      })
+      .filter(entry=>!words.length||entry.relevance>0)
+      .sort((a,b)=>b.relevance-a.relevance||Number(a.dish.price)-Number(b.dish.price)||a.dish.name.localeCompare(b.dish.name))
+      .slice(0,MAX_MENU_DISHES)
+      .map(entry=>entry.dish);
+    return{open:value.open,dishes};
   }
   return value;
 }
 
-async function streamTool(client,state,response,name,args,dishQuery){
+async function streamTool(client,state,response,name,args,dishQuery,requestText,profileBudget){
   const id=`seed-${crypto.randomUUID()}`;
   const call={id,type:'function',function:{name,arguments:JSON.stringify(args)}};
   state.messages.push({role:'assistant',content:null,tool_calls:[call]});
-  writeEvent(response,'tool_start',{name,arguments:args});
+  writeEvent(response,'tool_start',{name,arguments:args,toolCallId:id,phase:'discovery'});
   let result;
   try{result=await client.callTool({name,arguments:args});}
   catch(error){result={isError:true,content:[{type:'text',text:error.message}]};}
   const raw=toolResult(result);
-  const value=compactResult(name,raw,dishQuery);
+  const value=compactResult(name,raw,dishQuery,requestText,profileBudget);
   state.messages.push({role:'tool',tool_call_id:id,name,content:JSON.stringify(value)});
-  writeEvent(response,'tool_result',{name,result:value,isError:!!result.isError});
+  writeEvent(response,'tool_result',{name,result:raw,isError:!!result.isError,toolCallId:id,phase:'discovery'});
   return{value,raw,isError:!!result.isError};
 }
 
@@ -133,16 +144,31 @@ async function streamCompletion(messages,tools,onText){
   const model=process.env.LLM_MODEL;
   if(!base||!key||!model)throw new Error('LLM_BASE_URL, LLM_API_KEY, and LLM_MODEL must be configured');
   ensureThoughtSignatures(messages);
-  const response=await fetch(`${base}/chat/completions`,{
+  const url=`${base}/chat/completions`;
+  const requestBody={model,messages,tools,tool_choice:'auto',stream:true,stream_options:{include_usage:true}};
+  let response=await fetch(url,{
     method:'POST',
     headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},
-    body:JSON.stringify({model,messages,tools,tool_choice:'auto',stream:true})
+    body:JSON.stringify(requestBody)
   });
   if(!response.ok){
     const errorBody=await response.text();
     const safeBody=key?errorBody.split(key).join('[REDACTED]'):errorBody;
     console.error(`LLM request failed with status ${response.status}: ${safeBody}`);
-    throw new Error(`LLM request failed with status ${response.status}`);
+    if(response.status!==400||!/(?:stream_options|include_usage)/i.test(errorBody))
+      throw new Error(`LLM request failed with status ${response.status}`);
+    delete requestBody.stream_options;
+    response=await fetch(url,{
+      method:'POST',
+      headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},
+      body:JSON.stringify(requestBody)
+    });
+    if(!response.ok){
+      const fallbackBody=await response.text();
+      const safeFallbackBody=key?fallbackBody.split(key).join('[REDACTED]'):fallbackBody;
+      console.error(`LLM request failed with status ${response.status}: ${safeFallbackBody}`);
+      throw new Error(`LLM request failed with status ${response.status}`);
+    }
   }
   const reader=response.body.getReader();
   const decoder=new TextDecoder();
@@ -153,11 +179,13 @@ async function streamCompletion(messages,tools,onText){
   const callsById=new Map();
   let activeCall;
   let finishReason;
+  let usage=null;
   const consume=line=>{
     if(!line.startsWith('data:'))return;
     const raw=line.slice(5).trim();
     if(!raw||raw==='[DONE]')return;
     const chunk=JSON.parse(raw);
+    if(chunk.usage)usage=chunk.usage;
     const choice=chunk.choices?.[0];
     const delta=choice?.delta||{};
     if(delta.content){
@@ -226,7 +254,7 @@ async function streamCompletion(messages,tools,onText){
     }
     return call;
   });
-  return{content:text.join(''),toolCalls,argumentErrors,finishReason};
+  return{content:text.join(''),toolCalls,argumentErrors,finishReason,usage};
 }
 
 export function createChatHandler({mcpUrl,profileUrl}){
@@ -335,20 +363,21 @@ export function createChatHandler({mcpUrl,profileUrl}){
       }
 
       if(foodRequest?.dishQuery){
-        const found=await streamTool(client,state,r,'search_restaurants',{city:profile.city},foodRequest.dishQuery);
+        const found=await streamTool(client,state,r,'search_restaurants',{city:profile.city},foodRequest.dishQuery,message,profile.budget);
         const restaurants=found.isError?[]:(found.raw.restaurants||[]).filter(item=>item.open).slice(0,MAX_DISCOVERY_RESTAURANTS);
         for(const restaurant of restaurants){
-          const menu=await streamTool(client,state,r,'get_menu',{restaurantId:restaurant.id},foodRequest.dishQuery);
+          const menu=await streamTool(client,state,r,'get_menu',{restaurantId:restaurant.id},foodRequest.dishQuery,message,profile.budget);
           const matching=menu.isError?[]:(menu.raw.dishes||[]).filter(item=>menuMatches(item,foodRequest.dishQuery));
           if(matching.length)break;
         }
       }else if(foodRequest?.cuisine){
-        await streamTool(client,state,r,'search_restaurants',{city:profile.city,cuisine:foodRequest.cuisine});
+        await streamTool(client,state,r,'search_restaurants',{city:profile.city,cuisine:foodRequest.cuisine},undefined,message,profile.budget);
       }
       let rounds=0,finished=false;
       while(rounds<MAX_TOOL_ROUNDS){
         rounds++;
         const completion=await streamCompletion(state.messages,tools,text=>writeEvent(r,'token',{text}));
+        if(completion.usage)writeEvent(r,'usage',{usage:completion.usage});
         const assistant={role:'assistant',content:completion.content||null};
         if(completion.toolCalls.length)assistant.tool_calls=completion.toolCalls;
         state.messages.push(assistant);
@@ -364,7 +393,7 @@ export function createChatHandler({mcpUrl,profileUrl}){
             if(index>=MAX_TOOL_CALLS_PER_ROUND)throw new Error('Maximum tool calls per round reached');
             args=JSON.parse(call.function.arguments);
             if(!args||typeof args!=='object'||Array.isArray(args))throw new Error('Tool arguments must be a JSON object');
-            writeEvent(r,'tool_start',{name,arguments:args});
+            writeEvent(r,'tool_start',{name,arguments:args,toolCallId:call.id,phase:'model',round:rounds});
             if(name==='place_order'){
               result={isError:true,content:[{type:'text',text:'place_order is only available through the server approval flow.'}]};
             }else if(name==='preview_order'&&state.pending){
@@ -391,8 +420,9 @@ export function createChatHandler({mcpUrl,profileUrl}){
           }catch(error){
             result={isError:true,content:[{type:'text',text:error.message}]};
           }
-          const value=compactResult(name,toolResult(result),foodRequest?.dishQuery);
-          writeEvent(r,'tool_result',{name,result:value,isError:!!result.isError});
+          const raw=toolResult(result);
+          const value=compactResult(name,raw,foodRequest?.dishQuery,message,profile.budget);
+          writeEvent(r,'tool_result',{name,result:raw,isError:!!result.isError,toolCallId:call.id,phase:'model',round:rounds});
           if(name==='preview_order'&&state.pending&&!result.isError)
             writeEvent(r,'order_preview',{confirmationId:state.pending.confirmationId,total:state.pending.total,overLimit:state.pending.overLimit,secondApproval:false});
           if(name==='add_to_cart'||name==='view_cart'||name==='place_order')

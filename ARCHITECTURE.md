@@ -59,15 +59,20 @@ time; the time-window comparison supports closing times after midnight.
    token, lists tools, and forwards model tool definitions to the configured
    OpenAI-compatible API.
 4. If the user names a food, the server searches with the profile city and
-   checks menus at up to three open restaurants. Menu results are compacted.
-   Model tool use is limited to five rounds and five calls per round.
+   checks menus at up to three open restaurants. Menu results are compacted
+   to at most four dishes. Model tool use is limited to eight rounds and five
+   calls per round.
 5. Model output and tool activity are streamed to the browser as SSE events.
    The page renders messages, tool traces, cart changes, and approval buttons.
+   When the provider returns usage, the server forwards it in a `usage` SSE
+   event; requests ask for it with `stream_options.include_usage`.
 
 The LLM API base URL, key, and model are read from `LLM_BASE_URL`,
 `LLM_API_KEY`, and `LLM_MODEL`. The server appends `/chat/completions`, sends
 streaming requests, and logs error response bodies with the configured key
-redacted.
+redacted. It requests streamed usage with `stream_options.include_usage` and
+forwards usage chunks to the evaluator; if the provider returns a 400
+explicitly rejecting that option, it retries once without the option.
 
 ## Order approval boundary
 
@@ -102,6 +107,15 @@ README limitations before exposing that route to untrusted direct clients.
 - Chat history and chat approval state are volatile process memory.
 - Order progression is simulated by elapsed time; cancellation is permitted
   only for the early simulated statuses.
+- `eval.js` creates a fresh user per sample intent and drives `/api/chat`,
+  which uses the actual MCP client/server and Commerce routes. By default it
+  runs all entries in `data/intents.json`; `--limit` supports smoke runs.
+  It waits one second between intents, saves resumable progress to the
+  gitignored `.eval-progress.json`, and refreshes `eval-results.json` after
+  each intent.
+- The evaluator measures tool calls, latency, outcomes, and violations. It
+  separates cart/order diet, allergen, and budget constraint violations from
+  task failures. It reports provider token usage when returned. Cost remains
+  unavailable unless provider/model pricing is configured.
 - Automated tests exercise selected REST, MCP, safety, and chat approval
-  behavior. There is currently no end-to-end sample-intent evaluation runner;
-  eval results are **not yet run**.
+  behavior; they are separate from the sample-intent evaluation.
