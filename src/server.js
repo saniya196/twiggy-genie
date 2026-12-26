@@ -1,9 +1,11 @@
+import 'dotenv/config';
 import express from 'express'; import crypto from 'crypto'; import {z} from 'zod';
-import {pathToFileURL} from 'url';
+import {fileURLToPath, pathToFileURL} from 'url';
 import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js';
 import {StreamableHTTPServerTransport} from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import {createChatHandler} from './chat.js';
 import * as c from './core.js';
-const app=express();app.use(express.json());
+const app=express();app.use(express.json());app.use(express.static(fileURLToPath(new URL('../public',import.meta.url))));
 const hash=(p,s)=>crypto.scryptSync(p,s,32).toString('hex');
 const run=fn=>(q,r)=>{try{r.json(fn(q))}catch(e){r.status(e.status||500).json({error:e.message})}};
 app.post('/api/eval/token',run(q=>({token:c.createUser(q.body.profile)})));
@@ -35,6 +37,11 @@ app.get('/api/orders',auth,run(q=>Object.values(c.db.orders).filter(o=>o.user===
 app.post('/api/orders',auth,run(q=>c.place(q.user,q.body)));
 app.get('/api/orders/:orderId',auth,run(q=>c.track(q.user,{orderId:q.params.orderId})));
 app.post('/api/orders/:orderId/cancel',auth,run(q=>c.cancel(q.user,{orderId:q.params.orderId})));
+const commerceBaseUrl=()=> (process.env.COMMERCE_API_URL||app.locals.commerceApiUrl||`http://127.0.0.1:${process.env.PORT||3000}`).replace(/\/+$/,'');
+app.post('/api/chat',auth,createChatHandler({
+  mcpUrl:()=>`${commerceBaseUrl()}/mcp`,
+  profileUrl:()=>`${commerceBaseUrl()}/api/profile`
+}));
 
 const s=z.string(),n=z.number(),o=n.optional();
 const items=z.array(z.object({dishId:s,name:s,price:n,quantity:n}));

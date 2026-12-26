@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Twiggy Genie</title>
+  <style>
+    :root{font-family:system-ui,sans-serif;color:#20231f;background:#f4f6f2}*{box-sizing:border-box}body{margin:0}header{padding:1rem 5vw;background:#173d2c;color:white}main{max-width:1100px;margin:1.5rem auto;padding:0 1rem;display:grid;grid-template-columns:300px 1fr;gap:1rem}.panel{background:white;border:1px solid #dbe2dc;border-radius:12px;padding:1rem}.auth{grid-column:1/-1}.hidden{display:none}label{display:block;font-size:.88rem;margin:.7rem 0 .25rem}input,select,textarea,button{font:inherit}input,select,textarea{width:100%;padding:.55rem;border:1px solid #bbc7bd;border-radius:6px}button{border:0;background:#23633f;color:white;padding:.65rem .9rem;border-radius:7px;cursor:pointer}button.secondary{background:#647269}.row{display:flex;gap:.5rem}.row>*{flex:1}#messages{height:55vh;overflow:auto;border:1px solid #e0e5e0;border-radius:8px;padding:.75rem;margin-bottom:.75rem}.bubble{padding:.65rem .8rem;margin:.5rem 0;border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere}.user{background:#e8f1e9;margin-left:12%}.assistant{background:#f4f5f3;margin-right:8%}.trace{font: .82rem ui-monospace,monospace;background:#f7f8f7;border-left:3px solid #75a583;margin:.4rem 0;padding:.5rem;white-space:pre-wrap;overflow-wrap:anywhere}.approval-controls{display:flex;gap:.5rem;margin-top:.7rem}.approval-controls button{width:auto}.error{color:#9d2424}.cart-item{display:flex;justify-content:space-between;border-bottom:1px solid #eee;padding:.45rem 0}#status{min-height:1.3em;color:#66736a;font-size:.9rem}@media(max-width:760px){main{grid-template-columns:1fr}.auth{grid-column:auto}#messages{height:45vh}}
+  </style>
+</head>
+<body>
+  <header><strong>Twiggy Genie</strong><span id="account-label" style="float:right"></span></header>
+  <main>
+    <section class="panel auth" id="auth-panel">
+      <h2>Welcome</h2>
+      <form id="auth-form">
+        <div class="row">
+          <label>Action<select id="auth-action"><option value="signup">Sign up</option><option value="login">Log in</option></select></label>
+          <label>Email<input id="email" type="email" required autocomplete="username"></label>
+          <label>Password<input id="password" type="password" required autocomplete="current-password"></label>
+        </div>
+        <div id="signup-profile">
+          <div class="row">
+            <label>Diet<select id="diet"><option>veg</option><option>jain</option><option>eggetarian</option><option>nonveg</option></select></label>
+            <label>Allergens (comma-separated)<input id="allergens" placeholder="peanut, dairy"></label>
+            <label>City<input id="city" value="Bengaluru"></label>
+          </div>
+          <div class="row">
+            <label>Budget (₹)<input id="budget" type="number" min="1" value="500"></label>
+            <label>Delivery address<input id="address"></label>
+          </div>
+        </div>
+        <button type="submit">Continue</button>
+        <p id="auth-error" class="error"></p>
+      </form>
+    </section>
+    <section class="panel hidden" id="profile-panel">
+      <h2>Profile</h2>
+      <form id="profile-form">
+        <label>Diet<select id="profile-diet"><option>veg</option><option>jain</option><option>eggetarian</option><option>nonveg</option></select></label>
+        <label>Allergens (comma-separated)<input id="profile-allergens"></label>
+        <label>City<input id="profile-city"></label>
+        <label>Budget (₹)<input id="profile-budget" type="number" min="1"></label>
+        <label>Delivery address<input id="profile-address"></label>
+        <button type="submit">Save profile</button>
+        <button type="button" class="secondary" id="logout">Log out</button>
+        <p id="profile-status"></p>
+      </form>
+    </section>
+    <section class="panel hidden" id="chat-panel">
+      <h2>Chat</h2>
+      <div id="messages" aria-live="polite"></div>
+      <form id="chat-form" class="row">
+        <textarea id="message" rows="2" placeholder="What would you like to eat?" required></textarea>
+        <button type="submit">Send</button>
+      </form>
+      <div id="status"></div>
+    </section>
+    <aside class="panel hidden" id="cart-panel">
+      <h2>Live cart</h2>
+      <div id="cart-items">Cart is empty.</div>
+      <p><strong>Total: ₹<span id="cart-total">0</span></strong></p>
+      <h3>Tool trace</h3>
+      <div id="traces" aria-live="polite"></div>
+    </aside>
+  </main>
+  <script src="/chat.js" defer></script>
+</body>
+</html>

@@ -24,6 +24,22 @@ const R=read('data/restaurants.json',[
   const avgPrep=restaurantDishes.length?restaurantDishes.reduce((sum,d)=>sum+d.prep,0)/restaurantDishes.length:25;
   return{...r,id:String(r.id??r.restaurant_id),cuisines:low(r.cuisine??r.cuisines),lat:+(r.lat??r.latitude??0),lng:+(r.lng??r.longitude??0),prep:Math.round(avgPrep),opens:hours[0]?.trim()||null,closes:hours[1]?.trim()||null,is_open:r.is_open!==false};
 });
+const REQUEST_STOP_WORDS=new Set(['a','an','and','for','get','i','me','my','of','please','some','the','to','want','with','order','eat','food','dish','find','looking','recommend','something','under','over','make','serve','give','can','could','would','like','have','am','is','it','three','two','one','spicy','mild','hot','cheap','good','nice','best','available','anything','anything','nearby','today','dinner','lunch','breakfast','meal','hungry','deliver','delivery']);
+const MENU_QUERY_WORDS=new Set(D.flatMap(d=>String(d.name).toLowerCase().replace(/\([^)]*\)/g,' ').split(/[^a-z0-9]+/)).filter(w=>w.length>2&&!REQUEST_STOP_WORDS.has(w)));
+const COMMON_FOOD_WORDS=new Set(['pizza','burger','pasta','sushi','taco','noodles','salad','sandwich','wrap','soup','steak','dessert','cake','fries','biryani','dosa','idli','rice','paneer','chicken','fish','prawn','curry','thali']);
+const dishPhrases=[...new Set(D.map(d=>String(d.name).toLowerCase().replace(/\([^)]*\)/g,' ').replace(/[^a-z0-9]+/g,' ').trim()).filter(Boolean))].sort((a,b)=>b.length-a.length);
+const cuisinePhrases=[...new Set(R.flatMap(r=>r.cuisines))].sort((a,b)=>b.length-a.length);
+const phraseIn=(text,phrase)=>` ${text} `.includes(` ${phrase} `);
+export function findFoodRequest(text){
+  const normalized=String(text||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+  if(!normalized)return null;
+  const exactDish=dishPhrases.find(phrase=>phraseIn(normalized,phrase));
+  if(exactDish)return{dishQuery:exactDish};
+  const words=[...new Set(normalized.split(' ').filter(w=>MENU_QUERY_WORDS.has(w)||COMMON_FOOD_WORDS.has(w)))];
+  if(words.length)return{dishQuery:words.join(' ')};
+  const cuisine=cuisinePhrases.find(phrase=>phraseIn(normalized,phrase));
+  return cuisine?{cuisine}:null;
+}
 const ALLOWED={jain:['jain'],veg:['veg','jain'],eggetarian:['veg','jain','egg'],nonveg:['veg','jain','egg','nonveg']};
 
 export function createUser(p={},creds){
