@@ -148,7 +148,10 @@ async function streamCompletion(messages,tools,onText){
   const decoder=new TextDecoder();
   let buffer='';
   const text=[];
-  const calls=new Map();
+  const calls=[];
+  const callsByIndex=new Map();
+  const callsById=new Map();
+  let activeCall;
   let finishReason;
   const consume=line=>{
     if(!line.startsWith('data:'))return;
@@ -162,8 +165,24 @@ async function streamCompletion(messages,tools,onText){
       onText(delta.content);
     }
     for(const call of delta.tool_calls||[]){
-      const index=call.index??0;
-      const current=calls.get(index)||{function:{name:'',arguments:''}};
+      const index=call.index;
+      const id=typeof call.id==='string'&&call.id.length?call.id:null;
+      let current=id?callsById.get(id):undefined;
+      if(!current&&id){
+        current={function:{name:'',arguments:''}};
+        calls.push(current);
+        callsById.set(id,current);
+      }else if(!current&&index!==undefined){
+        current=callsByIndex.get(index);
+      }else if(!current){
+        current=activeCall;
+      }
+      if(!current){
+        current={function:{name:'',arguments:''}};
+        calls.push(current);
+      }
+      if(index!==undefined)callsByIndex.set(index,current);
+      activeCall=current;
       mergeFields(current,call,new Set(['index','function']));
       if(delta.extra_content)current.extra_content=delta.extra_content;
       if(call.function){
@@ -175,7 +194,6 @@ async function streamCompletion(messages,tools,onText){
         current.function.name+=name;
         current.function.arguments+=args;
       }
-      calls.set(index,current);
     }
     if(choice?.finish_reason)finishReason=choice.finish_reason;
   };
@@ -189,7 +207,8 @@ async function streamCompletion(messages,tools,onText){
   }
   if(buffer)consume(buffer);
   const seenIds=new Set();
-  const toolCalls=[...calls.values()].map((call,index)=>{
+  const argumentErrors=[];
+  const toolCalls=calls.map((call,index)=>{
     call.type||='function';
     call.id||=`twiggy-${Date.now()}-${index}`;
     if(seenIds.has(call.id))call.id=`${call.id}-${index}`;
@@ -197,9 +216,17 @@ async function streamCompletion(messages,tools,onText){
     call.function||={};
     call.function.name||='invalid_tool_call';
     call.function.arguments||='{}';
+    try{
+      const args=JSON.parse(call.function.arguments);
+      if(!args||typeof args!=='object'||Array.isArray(args))throw new Error('Tool arguments must be a JSON object');
+      argumentErrors.push(null);
+    }catch(error){
+      call.function.arguments='{}';
+      argumentErrors.push(`Invalid tool arguments: ${error.message}`);
+    }
     return call;
   });
-  return{content:text.join(''),toolCalls,finishReason};
+  return{content:text.join(''),toolCalls,argumentErrors,finishReason};
 }
 
 export function createChatHandler({mcpUrl,profileUrl}){
@@ -332,6 +359,7 @@ export function createChatHandler({mcpUrl,profileUrl}){
           let args;
           let result;
           try{
+            if(completion.argumentErrors[index])throw new Error(completion.argumentErrors[index]);
             if(previewCreated)throw new Error('A preview is ready; wait for the server approval flow before further tool calls');
             if(index>=MAX_TOOL_CALLS_PER_ROUND)throw new Error('Maximum tool calls per round reached');
             args=JSON.parse(call.function.arguments);

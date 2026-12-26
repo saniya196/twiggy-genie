@@ -29,6 +29,19 @@ test('Gemini tool metadata is retained and every streamed call is answered',asyn
       res.write(`data: ${JSON.stringify({choices:[{delta:{tool_calls:[first],extra_content:{google:{thought_signature:'signature-stays-exact'}}},finish_reason:null}]})}\n\n`);
       res.write(`data: ${JSON.stringify({choices:[{delta:{tool_calls:[next]},finish_reason:null}]})}\n\n`);
       res.write(`data: ${JSON.stringify({choices:[{delta:{},finish_reason:'tool_calls'}]})}\n\n`);
+    }else if(last.role==='user'&&last.content==='parallel calls'){
+      const deltas=[
+        {index:0,id:'parallel-a',type:'function',function:{name:'add_to_',arguments:'{"dishId":"D0001",'}},
+        {index:0,id:'parallel-a',function:{name:'cart',arguments:'"quantity":1}'}},
+        {index:0,id:'parallel-b',type:'function',function:{name:'add_to_',arguments:'{"dishId":"D0005",'}},
+        {index:0,id:'parallel-b',function:{name:'cart',arguments:'"quantity":2}'}}
+      ];
+      for(const[index,call]of deltas.entries()){
+        const extra_content=index===0?{google:{thought_signature:'parallel-a-signature'}}:
+          index===2?{google:{thought_signature:'parallel-b-signature'}}:undefined;
+        res.write(`data: ${JSON.stringify({choices:[{delta:{tool_calls:[call],...(extra_content?{extra_content}:{})},finish_reason:null}]})}\n\n`);
+      }
+      res.write(`data: ${JSON.stringify({choices:[{delta:{},finish_reason:'tool_calls'}]})}\n\n`);
     }else if(last.role==='user'&&last.content==='malformed call'){
       const call={index:0,id:'malformed-call',type:'function',function:{name:'view_cart',arguments:'{"broken":'}};
       res.write(`data: ${JSON.stringify({choices:[{delta:{tool_calls:[call]},finish_reason:'tool_calls'}]})}\n\n`);
@@ -71,6 +84,8 @@ test('Gemini tool metadata is retained and every streamed call is answered',asyn
     assert.equal(response.status,200);
     await response.text();
     const malformedHistory=seen.find(history=>history.some(item=>item.role==='assistant'&&item.tool_calls?.some(call=>call.id==='malformed-call')));
+    const malformedCall=malformedHistory.flatMap(item=>item.role==='assistant'?item.tool_calls||[]:[]).find(call=>call.id==='malformed-call');
+    assert.equal(malformedCall.function.arguments,'{}');
     assert.ok(malformedHistory.some(item=>item.role==='tool'&&item.tool_call_id==='malformed-call'));
     assert.match(malformedHistory.find(item=>item.role==='tool'&&item.tool_call_id==='malformed-call').content,/JSON/);
 
@@ -97,6 +112,23 @@ test('Gemini tool metadata is retained and every streamed call is answered',asyn
       for(const call of item.tool_calls)
         assert.ok(recoveryHistory.slice(i+1).some(reply=>reply.role==='tool'&&reply.tool_call_id===call.id),`No tool response for ${call.id}`);
     }
+
+    response=await send('parallel calls');
+    assert.equal(response.status,200);
+    await response.text();
+    const parallelHistory=seen.find(history=>history.some(item=>item.role==='assistant'&&item.tool_calls?.some(call=>call.id==='parallel-a')));
+    const parallelCalls=parallelHistory.flatMap(item=>item.role==='assistant'?item.tool_calls||[]:[]).filter(call=>call.id.startsWith('parallel-'));
+    assert.equal(parallelCalls.length,2);
+    assert.deepEqual(parallelCalls.map(call=>call.id),['parallel-a','parallel-b']);
+    assert.deepEqual(parallelCalls.map(call=>call.function.name),['add_to_cart','add_to_cart']);
+    assert.deepEqual(parallelCalls.map(call=>JSON.parse(call.function.arguments)),[
+      {dishId:'D0001',quantity:1},
+      {dishId:'D0005',quantity:2}
+    ]);
+    assert.equal(parallelCalls[0].extra_content.google.thought_signature,'parallel-a-signature');
+    assert.equal(parallelCalls[1].extra_content.google.thought_signature,'parallel-b-signature');
+    for(const call of parallelCalls)
+      assert.equal(parallelHistory.filter(item=>item.role==='tool'&&item.tool_call_id===call.id).length,1);
 
     response=await send('I want Mysore Masala Dosa');
     const discoveryStream=await response.text();
