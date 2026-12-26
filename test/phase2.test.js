@@ -143,7 +143,15 @@ test('real MCP client lists and executes the complete commerce flow',async()=>{
     assert.equal(result.isError,undefined);
     assert.ok(result.structuredContent.restaurants.length>0);
 
+    result=await client.callTool({name:'get_menu',arguments:{restaurantId:'R001'}});
+    assert.equal(result.isError,undefined);
+    assert.ok(result.structuredContent.dishes.length>0);
+
     result=await client.callTool({name:'add_to_cart',arguments:{dishId:'D0003',quantity:1}});
+    assert.equal(result.isError,undefined);
+    assert.equal(result.structuredContent.items.length,1);
+
+    result=await client.callTool({name:'view_cart',arguments:{}});
     assert.equal(result.isError,undefined);
     assert.equal(result.structuredContent.items.length,1);
 
@@ -156,9 +164,14 @@ test('real MCP client lists and executes the complete commerce flow',async()=>{
     assert.equal(result.isError,undefined);
     assert.ok(result.structuredContent.orderId);
 
-    result=await client.callTool({name:'track_order',arguments:{orderId:result.structuredContent.orderId}});
+    const orderId=result.structuredContent.orderId;
+    result=await client.callTool({name:'track_order',arguments:{orderId}});
     assert.equal(result.isError,undefined);
     assert.ok(result.structuredContent.orderId);
+
+    result=await client.callTool({name:'cancel_order',arguments:{orderId}});
+    assert.equal(result.isError,undefined);
+    assert.equal(result.structuredContent.status,'CANCELLED');
   }finally{
     await client.close();
   }
