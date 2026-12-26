@@ -5,10 +5,23 @@ export const db=read('db.json',{users:{},tokens:{},carts:{},orders:{},confirms:{
 export const save=()=>fs.writeFileSync('db.json',JSON.stringify(db));
 export class Err extends Error{constructor(m,s=400){super(m);this.status=s}}
 
-// Field names are guesses until checked against the real dataset
 const DIET={veg:'veg',vegetarian:'veg',jain:'jain',egg:'egg',eggetarian:'egg'};
-const R=read('data/restaurants.json',[{id:'r1',name:'Sample Kitchen',city:'Hyderabad',cuisines:['Indian'],rating:4.2,prep_time:20,lat:17.39,lng:78.48,is_open:true}]).map(r=>({...r,id:String(r.id??r.restaurant_id),cuisines:low(r.cuisines??r.cuisine),lat:+(r.lat??r.latitude??0),lng:+(r.lng??r.longitude??0),prep:+(r.prep_time??r.prep_time_mins??25)}));
-const D=read('data/dishes.json',[{id:'d1',restaurant_id:'r1',name:'Paneer Biryani',price:260,diet:'veg',allergens:['dairy']},{id:'d2',restaurant_id:'r1',name:'Peanut Chaat',price:90,diet:'veg',allergens:['peanuts']}]).map(d=>({id:String(d.id??d.dish_id),restaurantId:String(d.restaurant_id??d.restaurantId),name:d.name,price:+d.price,diet:DIET[String(d.diet??d.dietary_type??(d.is_veg?'veg':'nonveg')).toLowerCase()]||'nonveg',allergens:d.allergens===undefined?null:low(d.allergens),available:d.available??d.is_available??true}));
+const D=read('data/dishes.json',[
+  {id:'d1',restaurant_id:'r1',name:'Paneer Biryani',price:260,veg_type:'veg',jain_friendly:false,allergens:['dairy']},
+  {id:'d2',restaurant_id:'r1',name:'Peanut Chaat',price:90,veg_type:'veg',jain_friendly:false,allergens:['peanuts']}
+]).map(d=>{
+  const vegType=String(d.veg_type??d.diet??(d.is_veg?'veg':'nonveg')).toLowerCase();
+  const diet=d.jain_friendly===true? 'jain':(DIET[vegType]||'nonveg');
+  return{id:String(d.id??d.dish_id),restaurantId:String(d.restaurant_id??d.restaurantId),name:d.name,price:+d.price,diet,allergens:d.allergens===undefined||d.allergens===null?[]:low(d.allergens),available:d.available??d.is_available??true,prep:+(d.prep_minutes??d.prep_time??25),spice:+(d.spice_level??0)};
+});
+const R=read('data/restaurants.json',[
+  {id:'r1',name:'Sample Kitchen',city:'Hyderabad',cuisine:'Indian',rating:4.2,open_hours:'10:00-23:00',lat:17.39,lng:78.48,is_open:true}
+]).map(r=>{
+  const hours=String(r.open_hours??'').split('-');
+  const restaurantDishes=D.filter(d=>d.restaurantId===String(r.id));
+  const avgPrep=restaurantDishes.length?restaurantDishes.reduce((sum,d)=>sum+d.prep,0)/restaurantDishes.length:25;
+  return{...r,id:String(r.id??r.restaurant_id),cuisines:low(r.cuisine??r.cuisines),lat:+(r.lat??r.latitude??0),lng:+(r.lng??r.longitude??0),prep:Math.round(avgPrep),opens:hours[0]?.trim()||null,closes:hours[1]?.trim()||null,is_open:r.is_open!==false};
+});
 const ALLOWED={jain:['jain'],veg:['veg','jain'],eggetarian:['veg','jain','egg'],nonveg:['veg','jain','egg','nonveg']};
 
 export function createUser(p={},creds){
@@ -20,7 +33,7 @@ export function createUser(p={},creds){
 export function issue(id){const t=crypto.randomBytes(24).toString('hex');db.tokens[t]=id;save();return t}
 export const userFor=h=>db.users[db.tokens[(h||'').replace(/^Bearer /,'')]];
 
-const open=r=>{if(!r.opens)return r.is_open!==false;const n=new Date().toLocaleTimeString('en-GB',{timeZone:'Asia/Kolkata'}).slice(0,5);return r.opens<=r.closes?n>=r.opens&&n<r.closes:n>=r.opens||n<r.closes};
+const open=r=>{if(r.is_open===false)return false;if(!r.opens)return true;const n=new Date().toLocaleTimeString('en-GB',{timeZone:'Asia/Kolkata'}).slice(0,5);return r.opens<=r.closes?n>=r.opens&&n<r.closes:n>=r.opens||n<r.closes};
 const km=(a,b)=>{const q=Math.PI/180,x=(b.lng-a.lng)*q*Math.cos((a.lat+b.lat)*q/2),y=(b.lat-a.lat)*q;return 6371*Math.hypot(x,y)};
 const eta=(r,u)=>{const c=R.filter(x=>x.city===r.city),avg=k=>c.reduce((s,x)=>s+x[k],0)/c.length;const from=u.profile.lat?u.profile:{lat:avg('lat'),lng:avg('lng')};return Math.round(r.prep+km(from,r)/20*60)};
 const rest=id=>R.find(r=>r.id===String(id));
