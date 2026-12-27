@@ -32,15 +32,22 @@ test('vague-request guard preserves contextual edits, approvals, and constrained
 test('pending order state machine places approved orders without consulting a confirmation-looping LLM',async()=>{
   const commerce=createServer(app);
   await new Promise(resolve=>commerce.listen(0,'127.0.0.1',resolve));
+  const originalToLocaleTimeString=Date.prototype.toLocaleTimeString;
+  Date.prototype.toLocaleTimeString=function(locale,options){
+    if(options?.timeZone==='Asia/Kolkata')return'12:00:00';
+    return originalToLocaleTimeString.call(this,locale,options);
+  };
   const base=`http://127.0.0.1:${commerce.address().port}`;
   app.locals.commerceApiUrl=base;
 
   let llmCalls=0;
   const systemPrompts=[];
+  const llmMessages=[];
   const llm=createServer(async(req,res)=>{
     let raw='';
     for await(const chunk of req)raw+=chunk;
     const messages=JSON.parse(raw).messages;
+    llmMessages.push(messages);
     const last=messages[messages.length-1];
     const lastUser=messages.filter(item=>item.role==='user').pop();
     systemPrompts.push(messages.find(item=>item.role==='system')?.content||'');
@@ -194,8 +201,9 @@ test('pending order state machine places approved orders without consulting a co
     assert.match(noMatchText,/Pune/i);
     assert.match(noMatchText,/alternative|different dish or cuisine/i);
     assert.ok(noMatchEvents.some(event=>event.type==='no_safe_match'));
-    assert.ok(noMatchEvents.filter(event=>event.type==='tool_start'&&event.name==='get_menu').length>0);
-    assert.ok(noMatchEvents.filter(event=>event.type==='tool_start'&&event.name==='get_menu').length<=3);
+    const openPuneCount=c.search(c.userFor(`Bearer ${noMatchToken}`),{city:'Pune'}).restaurants.filter(item=>item.open).length;
+    assert.ok(openPuneCount>0);
+    assert.equal(noMatchEvents.filter(event=>event.type==='tool_start'&&event.name==='get_menu').length,openPuneCount);
     assert.equal(noMatchEvents.some(event=>event.type==='tool_start'&&event.name==='add_to_cart'),false);
     assert.equal(llmCalls,4);
     assert.deepEqual(c.view(c.userFor(`Bearer ${noMatchToken}`)).items,[]);
@@ -278,7 +286,56 @@ test('pending order state machine places approved orders without consulting a co
     assert.equal(c.view(c.userFor(`Bearer ${constrainedToken}`)).items.length,1);
     assert.equal(Object.keys(c.db.orders).length,2);
     assert.match(systemPrompts[systemPrompts.length-1],/authorize you to select one safe matching dish.*prepare a cart preview/i);
+
+    const cities=['Bengaluru','Delhi','Hyderabad','Mumbai','Pune'];
+    let eggConflictCity=null;
+    for(const city of cities){
+      const probeToken=c.createUser({diet:'veg',allergens:['egg'],city,budget:1000});
+      const probeUser=c.userFor(`Bearer ${probeToken}`);
+      const hasConflict=c.search(probeUser,{city}).restaurants.filter(item=>item.open).some(restaurant=>
+        c.menu(probeUser,{restaurantId:restaurant.id}).dishes.some(dish=>
+          /egg fried rice/i.test(dish.name)
+        )
+      );
+      if(hasConflict){eggConflictCity=city;break;}
+    }
+    assert.ok(eggConflictCity,'Expected an open restaurant with an egg-fried-rice allergen conflict');
+    const eggToken=c.createUser({diet:'veg',allergens:['egg'],city:eggConflictCity,budget:1000});
+    const callsBeforeEgg=llmCalls;
+    const eggResponse=await postChat(eggToken,'order egg fried rice');
+    const eggText=await eggResponse.text();
+    const eggEvents=eventsFrom(eggText);
+    const expectedOpenCount=c.search(c.userFor(`Bearer ${eggToken}`),{city:eggConflictCity}).restaurants.filter(item=>item.open).length;
+    assert.equal(eggEvents.filter(event=>event.type==='tool_start'&&event.name==='get_menu').length,expectedOpenCount);
+    assert.match(eggText,/egg|allergen/i);
+    assert.match(eggText,/could not find a safe match/i);
+    assert.equal(eggEvents.some(event=>event.type==='tool_start'&&event.name==='add_to_cart'),false);
+    assert.equal(llmCalls,callsBeforeEgg);
+
+    let safeCandidate=null;
+    for(const city of cities){
+      const probeToken=c.createUser({diet:'veg',allergens:[],city,budget:5000});
+      const probeUser=c.userFor(`Bearer ${probeToken}`);
+      for(const restaurant of c.search(probeUser,{city}).restaurants.filter(item=>item.open)){
+        const dish=c.menu(probeUser,{restaurantId:restaurant.id}).dishes.find(item=>
+          item.available&&item.blockedReason===null&&item.price<=5000
+        );
+        if(dish){safeCandidate={city,dish};break;}
+      }
+      if(safeCandidate)break;
+    }
+    assert.ok(safeCandidate,'Expected at least one open safe menu item');
+    const safeToken=c.createUser({diet:'veg',allergens:[],city:safeCandidate.city,budget:5000});
+    await (await postChat(safeToken,`order ${safeCandidate.dish.name}`)).text();
+    const modelMessages=llmMessages[llmMessages.length-1];
+    const menuReplies=modelMessages.filter(item=>item.role==='tool'&&item.name==='get_menu');
+    const cityOpenCount=c.search(c.userFor(`Bearer ${safeToken}`),{city:safeCandidate.city}).restaurants.filter(item=>item.open).length;
+    assert.ok(menuReplies.length<cityOpenCount);
+    assert.ok(menuReplies.every(item=>JSON.parse(item.content).dishes.length<=4));
+    assert.ok(menuReplies.every(item=>!item.content.includes('description')));
+    assert.match(modelMessages.find(item=>item.role==='system').content,/Server-checked safe matching dishes/);
   }finally{
+    Date.prototype.toLocaleTimeString=originalToLocaleTimeString;
     if(old.base===undefined)delete process.env.LLM_BASE_URL;else process.env.LLM_BASE_URL=old.base;
     if(old.key===undefined)delete process.env.LLM_API_KEY;else process.env.LLM_API_KEY=old.key;
     if(old.model===undefined)delete process.env.LLM_MODEL;else process.env.LLM_MODEL=old.model;

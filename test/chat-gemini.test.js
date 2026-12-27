@@ -272,7 +272,9 @@ test('Gemini tool metadata is retained and every streamed call is answered',asyn
     const discoveryHistory=seen.find(history=>history.some(item=>item.role==='user'&&item.content==='I want Mysore Masala Dosa'));
     const searchCall=discoveryHistory.flatMap(item=>item.tool_calls||[]).find(call=>call.function.name==='search_restaurants');
     assert.deepEqual(JSON.parse(searchCall.function.arguments),{city:'Bengaluru'});
-    assert.equal(discoveryHistory.flatMap(item=>item.tool_calls||[]).filter(call=>call.function.name==='get_menu').length,1);
+    assert.equal(discoveryHistory.flatMap(item=>item.tool_calls||[]).filter(call=>call.function.name==='get_menu').length,0);
+    assert.equal(discoveryHistory.some(item=>item.role==='tool'&&item.name==='get_menu'),false);
+    assert.match(discoveryHistory.find(item=>item.role==='system').content,/Server-checked safe matching dishes/);
     for(const call of discoveryHistory.flatMap(message=>message.role==='assistant'?message.tool_calls||[]:[])){
       if(['search_restaurants','get_menu'].includes(call.function.name))
         assert.equal(call.extra_content.google.thought_signature,'skip_thought_signature_validator');
