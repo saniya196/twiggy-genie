@@ -2,8 +2,29 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {app} from '../src/server.js';
-import {compactResult} from '../src/chat.js';
+import {compactResult,needsClarification} from '../src/chat.js';
 import * as c from '../src/core.js';
+
+test('vague requests clarify but actionable constraints and existing context proceed',()=>{
+  assert.equal(needsClarification('something nice',null,false,false),true);
+  assert.equal(needsClarification('something spicy under 300',null,false,false),false);
+  assert.equal(needsClarification('make it two',null,false,false),true);
+  assert.equal(needsClarification('make it two',null,true,false),false);
+});
+
+test('generic cuisine requests resolve and retain safe affordable menu alternatives',()=>{
+  const request=c.findFoodRequest('a dessert under 150');
+  assert.deepEqual(request,{cuisine:'desserts'});
+  const menu={open:true,dishes:[
+    {id:'D1',name:'Fruit Custard',price:124,available:true,blockedReason:null},
+    {id:'D2',name:'Rasmalai',price:100,available:true,blockedReason:'allergen'},
+    {id:'D3',name:'Chocolate Brownie',price:99,available:true,blockedReason:'diet'},
+    {id:'D4',name:'Gulab Jamun',price:148,available:true,blockedReason:null},
+    {id:'D5',name:'Fruit Custard',price:151,available:true,blockedReason:null}
+  ]};
+  const compact=compactResult('get_menu',menu,request.dishQuery,'a dessert under 150',500);
+  assert.deepEqual(compact.dishes.map(dish=>dish.id),['D1','D4']);
+});
 
 test('LLM menu copies prioritize requested dishes and prices after safety filtering',()=>{
   const dishes=[
@@ -31,7 +52,9 @@ test('Gemini tool metadata is retained and every streamed call is answered',asyn
   app.locals.commerceApiUrl=commerceUrl;
   const seen=[];
   const requestBodies=[];
+  const llmRequestStarts=[];
   const llm=createServer(async(req,res)=>{
+    llmRequestStarts.push(Date.now());
     let raw='';
     for await(const chunk of req)raw+=chunk;
     const requestBody=JSON.parse(raw);
@@ -69,6 +92,9 @@ test('Gemini tool metadata is retained and every streamed call is answered',asyn
     }else if(last.role==='user'&&last.content==='menu compact'){
       const call={index:0,id:'menu-compact-call',type:'function',function:{name:'get_menu',arguments:'{"restaurantId":"R001"}'}};
       res.write(`data: ${JSON.stringify({choices:[{delta:{tool_calls:[call]},finish_reason:'tool_calls'}]})}\n\n`);
+    }else if(last.role==='user'&&last.content==='paced call'){
+      const call={index:0,id:'paced-call',type:'function',function:{name:'view_cart',arguments:'{}'}};
+      res.write(`data: ${JSON.stringify({choices:[{delta:{tool_calls:[call]},finish_reason:'tool_calls'}]})}\n\n`);
     }else if(last.role==='user'&&last.content==='parallel calls'){
       const deltas=[
         {index:0,id:'parallel-a',type:'function',function:{name:'add_to_',arguments:'{"dishId":"D0001",'}},
@@ -101,9 +127,9 @@ test('Gemini tool metadata is retained and every streamed call is answered',asyn
   try{
     for(const key of ['users','tokens','carts','orders','confirms'])c.db[key]={};
     const token=c.createUser({diet:'veg',allergens:[],city:'Bengaluru'});
-    const sendAs=async(authToken,message)=>fetch(`${commerceUrl}/api/chat`,{
+    const sendAs=async(authToken,message,extraHeaders={})=>fetch(`${commerceUrl}/api/chat`,{
       method:'POST',
-      headers:{Authorization:`Bearer ${authToken}`,'Content-Type':'application/json'},
+      headers:{Authorization:`Bearer ${authToken}`,'Content-Type':'application/json',...extraHeaders},
       body:JSON.stringify({message})
     });
     const send=message=>sendAs(token,message);
@@ -145,6 +171,14 @@ test('Gemini tool metadata is retained and every streamed call is answered',asyn
     const fullTraceMenu=menuEvents.find(event=>event.type==='tool_result'&&event.name==='get_menu'&&event.toolCallId===menuCall.id);
     assert.equal(fullTraceMenu.result.dishes.length,25);
     assert.ok(fullTraceMenu.result.dishes.some(dish=>dish.blockedReason!==null));
+
+    const pacedToken=c.createUser({diet:'veg',allergens:[],city:'Bengaluru'});
+    const pacedRequestIndex=llmRequestStarts.length;
+    response=await sendAs(pacedToken,'paced call',{'X-Eval-Paced':'true'});
+    assert.equal(response.status,200);
+    const pacedStream=await response.text();
+    assert.ok(llmRequestStarts[pacedRequestIndex+1]-llmRequestStarts[pacedRequestIndex]>=4500);
+    assert.ok(pacedStream.includes('"type":"rate_limit_wait"'));
 
     response=await send('malformed call');
     assert.equal(response.status,200);

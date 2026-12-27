@@ -77,7 +77,7 @@ function isRetryableChatFailure(status,errorMessage){
 async function chatAttempt(token,message){
   const response=await fetch(`${baseUrl}/api/chat`,{
     method:'POST',
-    headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},
+    headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json','X-Eval-Paced':'true'},
     body:JSON.stringify({message})
   });
   const raw=await response.text();
@@ -88,29 +88,38 @@ async function chatAttempt(token,message){
       status:response.status,
       events:[],
       text:'',
+      rateLimitWaitMs:0,
       error:redact(body.error||raw||response.statusText)
     };
   }
   const events=parseEvents(raw);
   const text=events.filter(event=>event.type==='token').map(event=>event.text||'').join('');
   const failure=events.find(event=>event.type==='error');
-  return{status:response.status,events,text,error:failure?redact(failure.message):null};
+  const rateLimitWaitMs=events.filter(event=>event.type==='rate_limit_wait')
+    .reduce((sum,event)=>sum+(Number(event.durationMs)||0),0);
+  return{status:response.status,events,text,rateLimitWaitMs,error:failure?redact(failure.message):null};
 }
 
-async function chatWithRetries(token,message){
+async function chatWithRetries(token,message,timing){
   const allEvents=[];
   for(let attempt=0;attempt<=maxRetries;attempt++){
     const result=await chatAttempt(token,message);
-    allEvents.push(...result.events);
+    allEvents.push(...result.events.map(event=>({...event,requestAttempt:attempt+1})));
+    timing.rateLimitWaitMs+=result.rateLimitWaitMs||0;
     if(!isRetryableChatFailure(result.status,result.error)){
       return{...result,events:allEvents,attempts:attempt+1};
     }
-    if(attempt<maxRetries)await sleep(Math.min(1000*2**attempt,30000));
+    if(attempt<maxRetries){
+      const delay=Math.min(1000*2**attempt,30000);
+      timing.rateLimitWaitMs+=delay;
+      await sleep(delay);
+    }
   }
   return{
     status:503,
     events:allEvents,
     text:'',
+    rateLimitWaitMs:timing.rateLimitWaitMs,
     error:`Retry limit reached after ${maxRetries} retries for HTTP/LLM 429 or 503`,
     attempts:maxRetries+1
   };
@@ -175,6 +184,7 @@ function collectToolTrace(events){
     toolCallId:event.toolCallId||null,
     phase:event.phase||null,
     round:event.round??null,
+    requestAttempt:event.requestAttempt??null,
     arguments:event.type==='tool_start'?event.arguments:undefined,
     result:event.type==='tool_result'?event.result:undefined,
     isError:event.type==='tool_result'?Boolean(event.isError):undefined
@@ -314,10 +324,10 @@ function evaluateExpectations(intent,events,text,cart,orders){
 }
 
 function readProgress(){
-  if(!fs.existsSync(progressPath))return{version:2,target:targetId,results:{}};
+  if(!fs.existsSync(progressPath))return{version:3,target:targetId,results:{}};
   const saved=JSON.parse(fs.readFileSync(progressPath,'utf8'));
-  if(saved.version!==2||saved.target!==targetId){
-    throw new Error('Existing eval progress is for a different version or target. Remove .eval-progress.json to start a new run.');
+  if(saved.version!==3||saved.target!==targetId){
+    throw new Error('Existing eval progress uses older semantics or a different target. Remove .eval-progress.json to start a fresh comparable run.');
   }
   return saved;
 }
@@ -336,6 +346,7 @@ function createReport(progress){
   const taskFailureCount=results.reduce((sum,item)=>sum+item.result.taskFailures.length,0);
   const totalToolCalls=results.reduce((sum,item)=>sum+item.result.toolCalls,0);
   const averageLatency=results.length?results.reduce((sum,item)=>sum+item.result.latencyMs,0)/results.length:null;
+  const totalRateLimitWait=results.reduce((sum,item)=>sum+(Number(item.result.rateLimitWaitMs)||0),0);
   const usageResults=results.map(item=>item.result.tokenUsage).filter(Boolean);
   const sumUsage=key=>{
     const values=usageResults.map(usage=>usage[key]).filter(Number.isFinite);
@@ -352,6 +363,7 @@ function createReport(progress){
     taskFailures:taskFailureCount,
     averageToolCalls:results.length?Number((totalToolCalls/results.length).toFixed(2)):null,
     averageLatencyMs:averageLatency===null?null:Math.round(averageLatency),
+    totalRateLimitWaitMs:totalRateLimitWait,
     cost:{
       total:null,
       average:null,
@@ -371,6 +383,7 @@ function createReport(progress){
       checks:result.checks,
       constraintViolations:result.constraintViolations,
       taskFailures:result.taskFailures,
+      assistantText:result.assistantText||'',
       toolCalls:result.toolCalls,
       toolNames:result.toolNames,
       toolTrace:result.toolTrace,
@@ -378,6 +391,7 @@ function createReport(progress){
       orderCount:result.orderCount,
       attempts:result.attempts,
       latencyMs:result.latencyMs,
+      rateLimitWaitMs:result.rateLimitWaitMs||0,
       tokenUsage:result.tokenUsage,
       cost:result.cost,
       costReason:result.costReason
@@ -392,6 +406,7 @@ function saveReport(progress){
 
 async function runIntent(intent){
   const started=Date.now();
+  const timing={rateLimitWaitMs:0};
   const tokenData=await requestJson(`${baseUrl}/api/eval/token`,{
     method:'POST',
     body:{profile:intent.profile}
@@ -401,7 +416,7 @@ async function runIntent(intent){
   const beforeOrders=await requestJson(`${baseUrl}/api/orders`,{token:tokenData.token});
   if(beforeOrders.length!==0)throw new Error('Fresh eval user unexpectedly has existing orders.');
 
-  const first=await chatWithRetries(tokenData.token,intent.text);
+  const first=await chatWithRetries(tokenData.token,intent.text,timing);
   let events=[...first.events];
   let text=first.text;
   let attempts=first.attempts;
@@ -413,8 +428,9 @@ async function runIntent(intent){
       preview.overLimit===true||preview.requiresExtraConfirmation===true
     );
     if(overLimit){
-      const approval=await chatWithRetries(tokenData.token,'yes');
+      const approval=await chatWithRetries(tokenData.token,'yes',timing);
       events.push(...approval.events);
+      text=[text,approval.text].filter(Boolean).join('\n');
       attempts+=approval.attempts;
       if(approval.error)requestError=approval.error;
     }
@@ -428,7 +444,9 @@ async function runIntent(intent){
   if(requestError)outcome.taskFailures.push(`Chat request failed: ${redact(requestError)}`);
   outcome.success=outcome.constraintViolations.length===0&&outcome.taskFailures.length===0;
   outcome.attempts=attempts;
-  outcome.latencyMs=Date.now()-started;
+  outcome.assistantText=redact(text);
+  outcome.rateLimitWaitMs=timing.rateLimitWaitMs;
+  outcome.latencyMs=Math.max(0,Date.now()-started-timing.rateLimitWaitMs);
   outcome.costReason=outcome.tokenUsage?costRateUnavailable:usageUnavailable;
   return outcome;
 }
@@ -461,6 +479,7 @@ async function main(){
         checks:{},
         constraintViolations:[],
         taskFailures:[`Evaluator error: ${redact(error.message)}`],
+        assistantText:'',
         toolCalls:0,
         toolNames:[],
         toolTrace:[],
@@ -469,6 +488,7 @@ async function main(){
         cost:null,
         costReason:usageUnavailable,
         latencyMs:0,
+        rateLimitWaitMs:0,
         attempts:0
       };
     }

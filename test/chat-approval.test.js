@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
-import {classifyOrderReply} from '../src/chat.js';
+import {classifyOrderReply,needsClarification} from '../src/chat.js';
 import {app} from '../src/server.js';
 import * as c from '../src/core.js';
 
@@ -22,6 +22,13 @@ test('order replies recognize explicit approval and cancellation forms',()=>{
   assert.equal(classifyOrderReply('make it three'),'other');
 });
 
+test('vague-request guard preserves contextual edits, approvals, and constrained surprise requests',()=>{
+  assert.equal(needsClarification('make it three',null,true,false),false);
+  assert.equal(needsClarification('yes',null,true,false),false);
+  assert.equal(c.findFoodRequest('surprise me with veg under 300'),null);
+  assert.equal(needsClarification('surprise me with veg under 300',null,false,false),false);
+});
+
 test('pending order state machine places approved orders without consulting a confirmation-looping LLM',async()=>{
   const commerce=createServer(app);
   await new Promise(resolve=>commerce.listen(0,'127.0.0.1',resolve));
@@ -34,9 +41,35 @@ test('pending order state machine places approved orders without consulting a co
     for await(const chunk of req)raw+=chunk;
     const messages=JSON.parse(raw).messages;
     const last=messages[messages.length-1];
+    const lastUser=messages.filter(item=>item.role==='user').pop();
     llmCalls++;
     res.writeHead(200,{'Content-Type':'text/event-stream'});
-    if(last.role==='user'){
+    if(last.role==='user'&&/surprise me with veg under (?:10|500)/i.test(last.content)){
+      const profileCity=messages.find(item=>item.role==='system')?.content.match(/"city":"([^"]+)"/)?.[1];
+      const city=/under 10/i.test(last.content)?'Pune':profileCity||'Bengaluru';
+      const call={index:0,id:`call-search-${llmCalls}`,type:'function',function:{name:'search_restaurants',arguments:JSON.stringify({city})}};
+      res.write(`data: ${JSON.stringify({choices:[{delta:{tool_calls:[call]},finish_reason:'tool_calls'}]})}\n\n`);
+    }else if(last.role==='tool'&&last.name==='search_restaurants'){
+      const restaurants=JSON.parse(last.content).restaurants||[];
+      const calls=restaurants.slice(0,3).map((restaurant,index)=>({
+        index,id:`call-menu-${llmCalls}-${index}`,type:'function',
+        function:{name:'get_menu',arguments:JSON.stringify({restaurantId:restaurant.id})}
+      }));
+      if(calls.length)
+        res.write(`data: ${JSON.stringify({choices:[{delta:{tool_calls:calls},finish_reason:'tool_calls'}]})}\n\n`);
+      else
+        res.write(`data: ${JSON.stringify({choices:[{delta:{content:'No restaurants found.'},finish_reason:'stop'}]})}\n\n`);
+    }else if(last.role==='tool'&&last.name==='get_menu'&&lastUser?.content==='surprise me with veg under 500'){
+      const dish=messages.filter(item=>item.role==='tool'&&item.name==='get_menu')
+        .map(item=>JSON.parse(item.content).dishes?.[0])
+        .find(Boolean);
+      if(dish){
+        const call={index:0,id:`call-add-${llmCalls}`,type:'function',function:{name:'add_to_cart',arguments:JSON.stringify({dishId:dish.id,quantity:1})}};
+        res.write(`data: ${JSON.stringify({choices:[{delta:{tool_calls:[call]},finish_reason:'tool_calls'}]})}\n\n`);
+      }else{
+        res.write(`data: ${JSON.stringify({choices:[{delta:{content:'No safe dish found.'},finish_reason:'stop'}]})}\n\n`);
+      }
+    }else if(last.role==='user'){
       const call={index:0,id:`call-preview-${llmCalls}`,type:'function',function:{name:'preview_order',arguments:'{}'}};
       res.write(`data: ${JSON.stringify({choices:[{delta:{tool_calls:[call]},finish_reason:'tool_calls'}]})}\n\n`);
     }else{
@@ -135,6 +168,75 @@ test('pending order state machine places approved orders without consulting a co
     assert.match(await staleApproval.text(),/cart changed after the preview/i);
     assert.equal(Object.keys(c.db.orders).length,2);
     assert.equal(llmCalls,4);
+
+    const vagueToken=c.createUser({diet:'veg',allergens:[],city:'Delhi'});
+    const vague=await postChat(vagueToken,'something nice');
+    const vagueText=await vague.text();
+    assert.match(vagueText,/What kind of dish or cuisine would you like\?/);
+    assert.equal(llmCalls,4);
+    assert.equal(Object.keys(c.db.orders).length,2);
+
+    const noMatchToken=c.createUser({diet:'veg',allergens:[],city:'Pune',budget:500});
+    const noMatch=await postChat(noMatchToken,'order paneer biryani');
+    const noMatchText=await noMatch.text();
+    const noMatchEvents=eventsFrom(noMatchText);
+    assert.match(noMatchText,/could not find a safe match/i);
+    assert.match(noMatchText,/Pune/i);
+    assert.match(noMatchText,/alternative|different dish or cuisine/i);
+    assert.ok(noMatchEvents.some(event=>event.type==='no_safe_match'));
+    assert.ok(noMatchEvents.filter(event=>event.type==='tool_start'&&event.name==='get_menu').length<=3);
+    assert.equal(noMatchEvents.some(event=>event.type==='tool_start'&&event.name==='add_to_cart'),false);
+    assert.equal(llmCalls,4);
+    assert.deepEqual(c.view(c.userFor(`Bearer ${noMatchToken}`)).items,[]);
+
+    const ambiguousYes=await postChat(noMatchToken,'yes');
+    const ambiguousYesText=await ambiguousYes.text();
+    assert.match(ambiguousYesText,/name a dish or cuisine/i);
+    assert.match(ambiguousYesText,/not added anything/i);
+    assert.equal(eventsFrom(ambiguousYesText).some(event=>event.type==='tool_start'&&event.name==='add_to_cart'),false);
+    assert.equal(llmCalls,4);
+    assert.deepEqual(c.view(c.userFor(`Bearer ${noMatchToken}`)).items,[]);
+
+    const allergyToken=c.createUser({diet:'veg',allergens:['soy'],city:'Pune',budget:500});
+    const allergyResponse=await postChat(allergyToken,'Chinese food');
+    const allergyText=await allergyResponse.text();
+    assert.match(allergyText,/could not find a safe match/i);
+    assert.match(allergyText,/diet|allergen/i);
+    assert.match(allergyText,/different dish or cuisine|search another option/i);
+    assert.equal(eventsFrom(allergyText).some(event=>event.type==='tool_start'&&event.name==='add_to_cart'),false);
+    assert.equal(llmCalls,4);
+    assert.deepEqual(c.view(c.userFor(`Bearer ${allergyToken}`)).items,[]);
+
+    const surpriseToken=c.createUser({diet:'veg',allergens:[],city:'Pune',budget:500});
+    const surprise=await postChat(surpriseToken,'surprise me with veg under 10');
+    const surpriseText=await surprise.text();
+    const surpriseEvents=eventsFrom(surpriseText);
+    assert.match(surpriseText,/could not find a safe match|could not verify a safe match/i);
+    assert.ok(surpriseEvents.filter(event=>event.type==='tool_start'&&event.name==='search_restaurants').length<=1);
+    assert.ok(surpriseEvents.filter(event=>event.type==='tool_start'&&event.name==='get_menu').length<=3);
+    assert.equal(surpriseEvents.some(event=>event.type==='tool_start'&&event.name==='add_to_cart'),false);
+    assert.equal(llmCalls<=6,true);
+    assert.deepEqual(c.view(c.userFor(`Bearer ${surpriseToken}`)).items,[]);
+
+    const probeToken=c.createUser({diet:'veg',allergens:[],city:'Bengaluru',budget:500});
+    const probeUser=c.userFor(`Bearer ${probeToken}`);
+    const chooseCity=['Bengaluru','Delhi','Hyderabad','Mumbai','Pune'].find(city=>
+      c.search(probeUser,{city}).restaurants.filter(restaurant=>restaurant.open).slice(0,3).some(restaurant=>
+        c.menu(probeUser,{restaurantId:restaurant.id}).dishes.some(dish=>
+          dish.available&&dish.blockedReason===null&&dish.price<=500
+        )
+      )
+    );
+    assert.ok(chooseCity,'Expected at least one city to have an open safe dish for the alternative-choice check');
+    const chooseToken=c.createUser({diet:'veg',allergens:[],city:chooseCity,budget:500});
+    const choose=await postChat(chooseToken,'surprise me with veg under 500');
+    const chooseText=await choose.text();
+    const chooseEvents=eventsFrom(chooseText);
+    assert.equal(chooseText.includes('What kind of dish or cuisine would you like?'),false);
+    const refusedAdd=chooseEvents.find(event=>event.type==='tool_result'&&event.name==='add_to_cart');
+    assert.equal(refusedAdd?.isError,true);
+    assert.match(JSON.stringify(refusedAdd?.result),/ask the user to choose/i);
+    assert.deepEqual(c.view(c.userFor(`Bearer ${chooseToken}`)).items,[]);
   }finally{
     if(old.base===undefined)delete process.env.LLM_BASE_URL;else process.env.LLM_BASE_URL=old.base;
     if(old.key===undefined)delete process.env.LLM_API_KEY;else process.env.LLM_API_KEY=old.key;
