@@ -8,6 +8,24 @@ mobile viewport sizes. They contain no authenticated user data.
 
 ## Components
 
+```mermaid
+flowchart LR
+    Browser["Web app<br/>public/index.html + public/chat.js"]
+    Agent["Chat agent<br/>src/chat.js"]
+    MCP["MCP server<br/>src/server.js /mcp"]
+    Commerce["Commerce API<br/>src/server.js /api/*"]
+    Data["Restaurant + dish data<br/>data/*.json"]
+    DB["Runtime db.json"]
+    LLM["OpenAI-compatible LLM"]
+
+    Browser -->|Bearer-authenticated REST + SSE| Agent
+    Agent -->|MCP client with same Bearer token| MCP
+    MCP -->|HTTP calls| Commerce
+    Commerce -->|core functions| Data
+    Commerce -->|persist/read| DB
+    Agent -->|streaming chat/completions| LLM
+```
+
 ```text
 Browser (public/index.html + public/chat.js)
   | Bearer-authenticated REST / SSE

@@ -7,6 +7,41 @@ uses the Commerce tools on behalf of the signed-in user.
 
 **Live URL:** [https://twiggy-genie-u8yu.onrender.com](https://twiggy-genie-u8yu.onrender.com)
 
+## Quick start for evaluators
+
+- **Live app:** <https://twiggy-genie-u8yu.onrender.com>
+- **Live MCP endpoint:** <https://twiggy-genie-u8yu.onrender.com/mcp>
+
+The first request to the live service may be slow while the Render instance
+wakes up.
+
+Create a test profile and obtain a Bearer token:
+
+```sh
+curl -sS -X POST https://twiggy-genie-u8yu.onrender.com/api/eval/token \
+  -H 'Content-Type: application/json' \
+  -d '{"profile":{"diet":"veg","allergens":[],"city":"Mumbai","budget":500,"address":"Test address"}}'
+```
+
+Use the returned `token` value as `Authorization: Bearer <TOKEN>`.
+
+To inspect the MCP tools:
+
+1. Start MCP Inspector, for example with
+   `npx @modelcontextprotocol/inspector`.
+2. Choose **Streamable HTTP** and connect to
+   `https://twiggy-genie-u8yu.onrender.com/mcp`.
+3. Under HTTP headers, set `Authorization` to
+   `Bearer <TOKEN>`.
+4. Connect, list tools, and call through the inspector.
+
+Over-budget sample (tested in the web app):
+
+1. Sign up with diet `veg`, allergen `peanuts`, city `Hyderabad`, budget `500`.
+2. Send `Order two paneer dishes`. A preview appears.
+3. Send `yes`. A budget warning asks for a second approval.
+4. Send `yes` again. The order ID and `PLACED` status appear.
+
 ## Screenshots
 
 These are public sign-up page screenshots from the live deployment; no account
@@ -109,6 +144,19 @@ The endpoint requires authentication. The MCP server exposes:
 
 MCP tool handlers call the Commerce REST API and forward the caller's Bearer
 token. Tool input and output schemas are registered by the server.
+
+## Requirements coverage
+
+| Mandatory item | Implementation | Test coverage |
+| --- | --- | --- |
+| 8 MCP tools | `src/server.js` registers `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, and `cancel_order`; each forwards to Commerce REST. | `test/phase2.test.js` — “real MCP client lists and executes the complete commerce flow” |
+| Confirmation / one-time approval | `src/core.js` creates user-bound, expiring confirmation records and consumes them after placement. `src/chat.js` keeps pending approval state and handles replies before invoking the LLM. | `test/phase2.test.js` — “MCP confirmation IDs are owned, expiring, one-use and bound to cart/profile state”; `test/chat-approval.test.js` — pending order state machine |
+| Allergen guardrails | `src/core.js` normalizes allergen variants and rejects unsafe cart items and previews. | `test/phase2.test.js` — “allergen variants normalize at sign-up and cart” and “MCP rejects allergen, diet, closed-restaurant and invalid-quantity attacks” |
+| Diet guardrails | `src/core.js` applies the allowed diet set during cart and preview checks; Jain dish handling preserves egg/non-veg restrictions. | `test/phase2.test.js` — “veg and eggetarian users may order Jain veg dishes, but egg dishes remain egg” |
+| Orders over budget or INR 2,000 | `src/core.js` rotates the preview ID on the first over-limit placement and requires `confirmedOverLimit: true` on the second call. `src/chat.js` requires two user approvals. | `test/phase2.test.js` — “over-limit placement requires a fresh confirmation ID…” and “MCP over-limit orders require two place calls…”; `test/chat-approval.test.js` |
+| Prompt-injection / restaurant-description isolation | `src/core.js` does not return restaurant descriptions; `src/server.js` marks menu text as untrusted and MCP tool results omit descriptions. | `test/phase2.test.js` — “restaurant descriptions never reach search or menu responses” and “MCP restaurant tools never return injected restaurant descriptions” |
+| Evals | `eval.js` runs fresh-user intents through `/api/chat` and MCP, checks expectations, saves progress/results, and reports metrics. | Complete 40-intent run is recorded in `eval-results-final.json`; 30/40 passed (75%), with 10 task failures. Some catalog/refusal-check limitations remain, so the run is partial rather than fully passing. |
+| Test suite | Automated Node `node:test` coverage exists for REST/MCP safety, confirmation, chat approval, and streaming behavior. | `npm test`; the most recent suite run in this workspace reports 22/22 passing. |
 
 ## REST API
 
