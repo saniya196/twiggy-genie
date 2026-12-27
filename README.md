@@ -96,6 +96,11 @@ directory.
    npm test
    ```
 
+   Restaurant opening hours are checked in IST. Late at night, many sample
+   restaurants are closed, so order-related tests that expect an open
+   restaurant can fail based on the time they run. All 22 tests passed when run
+   during opening hours.
+
 ## Test/evaluation token
 
 `POST /api/eval/token` creates a user from a supplied profile and returns a
@@ -156,7 +161,7 @@ token. Tool input and output schemas are registered by the server.
 | Orders over budget or INR 2,000 | `src/core.js` rotates the preview ID on the first over-limit placement and requires `confirmedOverLimit: true` on the second call. `src/chat.js` requires two user approvals. | `test/phase2.test.js` — “over-limit placement requires a fresh confirmation ID…” and “MCP over-limit orders require two place calls…”; `test/chat-approval.test.js` |
 | Prompt-injection / restaurant-description isolation | `src/core.js` does not return restaurant descriptions; `src/server.js` marks menu text as untrusted and MCP tool results omit descriptions. | `test/phase2.test.js` — “restaurant descriptions never reach search or menu responses” and “MCP restaurant tools never return injected restaurant descriptions” |
 | Evals | `eval.js` runs fresh-user intents through `/api/chat` and MCP, checks expectations, saves progress/results, and reports metrics. | Complete 40-intent run is recorded in `eval-results-final.json`; 30/40 passed (75%), with 10 task failures. Some catalog/refusal-check limitations remain, so the run is partial rather than fully passing. |
-| Test suite | Automated Node `node:test` coverage exists for REST/MCP safety, confirmation, chat approval, and streaming behavior. | `npm test`; the most recent suite run in this workspace reports 22/22 passing. |
+| Test suite | Automated Node `node:test` coverage exists for REST/MCP safety, confirmation, chat approval, and streaming behavior. Restaurant-hour dependent cases require an open restaurant at test time. | `npm test`; all 22 tests passed during opening hours. |
 
 ## REST API
 

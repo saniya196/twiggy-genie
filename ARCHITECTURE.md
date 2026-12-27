@@ -169,7 +169,10 @@ web-chat flow.
   task failures. It reports provider token usage when returned. Cost remains
   unavailable unless provider/model pricing is configured.
 - Automated tests exercise selected REST, MCP, safety, and chat approval
-  behavior; they are separate from the sample-intent evaluation.
+  behavior; they are separate from the sample-intent evaluation. Opening-hour
+  checks use IST, so tests that require an open restaurant can fail late at
+  night when the fixture restaurants are closed. All 22 tests passed during
+  opening hours.
 
 ## Recorded evaluation
 
