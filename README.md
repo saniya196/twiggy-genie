@@ -12,9 +12,6 @@ uses the Commerce tools on behalf of the signed-in user.
 These are public sign-up page screenshots from the live deployment; no account
 or token data is shown.
 
-| Desktop | Mobile |
-| --- | --- |
-| ![Twiggy Genie sign-up page on desktop](docs/screenshots/signup-desktop.png) | ![Twiggy Genie sign-up page on mobile](docs/screenshots/signup-mobile.png) |
 
 ## Run locally
 

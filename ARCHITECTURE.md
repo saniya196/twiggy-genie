@@ -5,9 +5,6 @@
 The images show the public sign-up page on the live deployment at desktop and
 mobile viewport sizes. They contain no authenticated user data.
 
-| Desktop | Mobile |
-| --- | --- |
-| ![Twiggy Genie sign-up page on desktop](docs/screenshots/signup-desktop.png) | ![Twiggy Genie sign-up page on mobile](docs/screenshots/signup-mobile.png) |
 
 ## Components
 
