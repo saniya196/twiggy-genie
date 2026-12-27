@@ -1,5 +1,14 @@
 # Architecture
 
+## UI screenshots
+
+The images show the public sign-up page on the live deployment at desktop and
+mobile viewport sizes. They contain no authenticated user data.
+
+| Desktop | Mobile |
+| --- | --- |
+| ![Twiggy Genie sign-up page on desktop](docs/screenshots/signup-desktop.png) | ![Twiggy Genie sign-up page on mobile](docs/screenshots/signup-mobile.png) |
+
 ## Components
 
 ```text
@@ -58,14 +67,38 @@ time; the time-window comparison supports closing times after midnight.
 3. The agent opens an MCP client connection to `/mcp` with the same Bearer
    token, lists tools, and forwards model tool definitions to the configured
    OpenAI-compatible API.
-4. If the user names a food, the server searches with the profile city and
-   checks menus at up to three open restaurants. Menu results are compacted
-   to at most four dishes. Model tool use is limited to eight rounds and five
-   calls per round.
+4. If a filtered restaurant search is empty or has no open results, the server
+   retries with the profile city plus the applicable veg filter, then with the
+   city alone to verify city-wide opening status. For named dish/cuisine
+   requests, server-side discovery checks open restaurant menus (up to the
+   20-restaurant city result limit) and applies availability, diet, allergen,
+   and requested-price checks. When no safe match is found, the discovery path
+   can inspect the open results before replying. These internal menu checks
+   are not copied wholesale into LLM history; safe candidate summaries omit
+   descriptions. Any model-requested menu copy is compacted to at most four
+   eligible dishes. Model tool use is limited to eight rounds and five calls
+   per round.
 5. Model output and tool activity are streamed to the browser as SSE events.
    The page renders messages, tool traces, cart changes, and approval buttons.
    When the provider returns usage, the server forwards it in a `usage` SSE
    event; requests ask for it with `stream_options.include_usage`.
+
+## Reply ownership
+
+- **Server-generated replies** are used for deterministic state and policy
+  paths: clarification prompts, pending-order approval/cancel/show-preview
+  handling, preview and placement confirmations, discovery failures, and
+  safe-match refusals. The server decides these before another model request
+  where required. Approval state and backend validation are not delegated to
+  prompt instructions.
+- **LLM-generated replies** are the streamed text returned by the configured
+  model for ordinary conversation and tool-driven tasks. The model also
+  chooses proposed tool calls. The server validates and executes those calls
+  through the authenticated MCP/Commerce path; core code remains authoritative
+  for profile, cart, confirmation, and order constraints.
+- Tool traces, cart state, preview IDs, and order status are server/tool data,
+  not model-authored claims. A successful placement reply uses the actual
+  order ID and status returned by Commerce.
 
 The LLM API base URL, key, and model are read from `LLM_BASE_URL`,
 `LLM_API_KEY`, and `LLM_MODEL`. The server appends `/chat/completions`, sends
@@ -122,3 +155,28 @@ web-chat flow.
   unavailable unless provider/model pricing is configured.
 - Automated tests exercise selected REST, MCP, safety, and chat approval
   behavior; they are separate from the sample-intent evaluation.
+
+## Recorded evaluation
+
+[`eval-results-final.json`](eval-results-final.json) records 40 of 40 intents
+completed locally: 30 passed (75%), with zero diet/allergen/budget constraint
+violations and 10 task failures. The mean was 7.58 tool calls and 3,334 ms
+latency per intent; latency excludes rate-limit waiting. Providers returned
+94,841 prompt tokens and 1,618 completion tokens (96,459 total) for 18 of 40
+intents. Cost is unavailable. The evaluation environment's `LLM_MODEL` was
+`gemini-3.5-flash-lite`; the report itself does not store the model name.
+
+This was not a blind score: the agent had already been improved after failures
+on these same intents were examined. The ten failures included an unavailable
+paneer-biryani request that never reached the expected over-limit preview
+(intent 5), two chicken-biryani requests with no accepted match in open menus
+(15 and 29), two dessert requests that produced no total to check (20 and 34),
+and five explicit safe-match refusals not recognized by the evaluator's
+refusal-text check (10, 17, 24, 31, and 38). The exact evaluator reasons are
+listed in the README.
+
+One current-code caveat is relevant to those results: the direct cuisine
+no-match path does not pass its restaurant lookup into the cuisine-specific
+reason checker. Consequently, a cuisine request with no accepted safe
+candidate can be reported as absent without a precise allergen/diet reason.
+This documentation records that behavior; it does not change code or results.

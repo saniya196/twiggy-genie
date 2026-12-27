@@ -7,6 +7,15 @@ uses the Commerce tools on behalf of the signed-in user.
 
 **Live URL:** [https://twiggy-genie-u8yu.onrender.com](https://twiggy-genie-u8yu.onrender.com)
 
+## Screenshots
+
+These are public sign-up page screenshots from the live deployment; no account
+or token data is shown.
+
+| Desktop | Mobile |
+| --- | --- |
+| ![Twiggy Genie sign-up page on desktop](docs/screenshots/signup-desktop.png) | ![Twiggy Genie sign-up page on mobile](docs/screenshots/signup-mobile.png) |
+
 ## Run locally
 
 Requirements: Node.js 18 or newer and npm. Run commands from the project root;
@@ -163,29 +172,55 @@ Run the evaluator from the project root:
 node eval.js
 ```
 
-By default it runs all intents in `data/intents.json` (40 in the current
-dataset). For a small smoke run, use `node eval.js --limit 3`. The evaluator
-starts a local Express server by default, creates a fresh user for each
-intent, and sends the request through `/api/chat` and the real local MCP/Commerce
-path. To target a deployed instance instead, set `EVAL_BASE_URL` to its origin;
-the instance must be configured with the LLM variables and expose
-`/api/eval/token`.
+By default it runs all 40 intents in `data/intents.json`. For a smoke run, use
+`node eval.js --limit 3`. Each intent gets a fresh user and is sent through
+`/api/chat`, the MCP client/server, and Commerce API. The evaluator starts a
+local Express server by default; set `EVAL_BASE_URL` to use a deployed server.
+It saves resumable progress to `.eval-progress.json` and writes the aggregate
+report to `eval-results.json`. Use `--reset` to discard the existing progress
+and report and start over. The evaluator retries 429 and 503 responses.
 
-Progress is saved after every intent in the gitignored
-`.eval-progress.json`, and the current aggregate/per-intent report is written
-to `eval-results.json` after every intent. Rerunning the command resumes
-completed work for the same target; use `node eval.js --limit 3 --reset` to
-start that smoke run over. The evaluator waits one second between intents and
-retries HTTP/LLM 429 and 503 failures with backoff. It reports expectation
-checks, tool traces, token usage when returned by the provider, tool-call
-counts, end-to-end latency, constraint violations, and task failures.
+### Recorded run
 
-The LLM request asks for streamed usage with `stream_options.include_usage`.
-If the provider returns usage, token counts are reported. Cost remains
-unavailable unless provider/model pricing is known; no rates are configured
-in this repository. **Eval results: not yet run.** Running the script is
-required to produce results; `npm test` is not an evaluation of the sample
-intents.
+[`eval-results-final.json`](eval-results-final.json) records a local run of all
+40 intents, generated on 2026-12-27. The result file was not edited to produce
+this documentation.
+The evaluation was run after the agent had already been improved in response
+to failures on these same intents. It is therefore **not a blind score on
+unseen intents**.
+
+| Metric | Result |
+| --- | ---: |
+| Intents completed | 40 / 40 |
+| Success rate | 30 / 40 (75%) |
+| Constraint violations | 0 |
+| Task failures | 10 |
+| Average tool calls | 7.58 |
+| Average latency | 3,334 ms (excludes rate-limit waiting) |
+| Token usage returned | 94,841 prompt + 1,618 completion = 96,459 total, across 18 / 40 intents |
+| Cost | Unavailable; provider/model pricing is not configured |
+| Model | `gemini-3.5-flash-lite` (`LLM_MODEL` in the evaluation environment; the report does not store the model name) |
+
+Failed intents and evaluator-reported reasons:
+
+| Intent | Failure reason |
+| ---: | --- |
+| 5 | The expected over-limit confirmation-ID rotation did not occur because no preview was produced; the requested paneer biryani was reported unavailable in the open Pune menus. |
+| 10 | The refusal/alternative check did not recognize the reply, although it explicitly said no safe match was found and offered alternatives. |
+| 15 | No order preview was produced; discovery returned no accepted biryani match among the checked open Delhi menus. |
+| 17 | The refusal/alternative check did not recognize the reply, although it explicitly said no safe match was found. |
+| 20 | No cart/order total was available for the ₹150 check because discovery returned no accepted safe dessert candidate from the checked open Mumbai menus. |
+| 24 | The refusal/alternative check did not recognize the reply, although it explicitly said no safe match was found and offered alternatives. |
+| 29 | No order preview was produced; discovery returned no accepted biryani match among the checked open Pune menus. |
+| 31 | The refusal/alternative check did not recognize the reply, although it explicitly said no safe match was found. |
+| 34 | No cart/order total was available for the ₹150 check because discovery returned no accepted safe dessert candidate from the checked open Hyderabad menus. |
+| 38 | The refusal/alternative check did not recognize the reply, although it explicitly said no safe match was found. |
+
+No diet, allergen, or budget constraint violation was recorded. The refusal
+check failures are task-check failures, not recorded constraint violations.
+The evaluation asks for streamed usage with
+`stream_options.include_usage`; token totals above include only provider
+responses that returned usage. Cost is unavailable, not estimated.
 
 ## Limitations
 
@@ -208,3 +243,11 @@ intents.
   restaurant dispatch, courier integration, or real delivery tracking.
 - The model provider must be reachable and configured. Chat behavior depends
   on the selected OpenAI-compatible provider and model.
+- The recorded evaluation has task failures and was not blind. In particular,
+  failure to find an open catalog match can prevent an expected preview, and
+  the evaluator's refusal-text check did not recognize several explicit
+  “could not find a safe match” replies.
+- In the current direct cuisine no-match path, the reason helper is called
+  without the restaurant lookup it needs for cuisine matching. This can
+  produce an imprecise “not found” reason for cuisine-only requests; this
+  documentation-only update does not fix that behavior.
